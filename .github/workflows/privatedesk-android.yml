@@ -78,9 +78,18 @@ jobs:
       - name: Build and verify installable PrivateDesk APK
         working-directory: flutter
         run: |
+          # 直接使用 Cargo.lock 固定的 Android 证书验证组件。
+          verifier="$RUNNER_TEMP/rustls-platform-verifier-android-0.1.1.crate"
+          curl --fail --location --retry 3 https://static.crates.io/crates/rustls-platform-verifier-android/rustls-platform-verifier-android-0.1.1.crate --output "$verifier"
+          echo "f87165f0995f63a9fbeea62b64d10b4d9d8e78ec6d7d51fb2125fda7bb36788f  $verifier" | sha256sum --check
+          tar -xf "$verifier" -C "$RUNNER_TEMP"
+          export PRIVATE_DESK_RUSTLS_MAVEN="$RUNNER_TEMP/rustls-platform-verifier-android-0.1.1/maven"
+          sed -i "/^String findRustlsPlatformVerifierMavenDir() {/a\    def prebuiltMaven = System.getenv('PRIVATE_DESK_RUSTLS_MAVEN')\n    if (prebuiltMaven != null) return file(prebuiltMaven)" android/app/build.gradle
           # 本次构建使用 Android 测试签名，供独立安装验收。
           sed -i 's/signingConfig signingConfigs.release/signingConfig signingConfigs.debug/' android/app/build.gradle
           sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
+          sed -i 's/8.11.1-all.zip/8.11.1-bin.zip/' android/gradle/wrapper/gradle-wrapper.properties
+          df -h .
           flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define=PRIVATE_DESK_ANDROID_TOUCH_DEFAULT=true
           mkdir -p "$RUNNER_TEMP/privatedesk-apk"
           apk="$RUNNER_TEMP/privatedesk-apk/PrivateDesk-android-arm64.apk"

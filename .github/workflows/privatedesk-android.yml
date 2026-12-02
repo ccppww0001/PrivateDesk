@@ -27,8 +27,26 @@ jobs:
       - name: Install native build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake gcc g++ libclang-dev nasm ninja-build pkg-config
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          sudo apt-get install -y clang cmake curl gcc g++ libclang-dev nasm ninja-build openjdk-17-jdk-headless pkg-config unzip
+
+      - name: Install Android SDK
+        run: |
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdk="$RUNNER_TEMP/android-sdk"
+          archive="$RUNNER_TEMP/android-command-line-tools.zip"
+          curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip --output "$archive"
+          unzip -q "$archive" -d "$RUNNER_TEMP/android-cli"
+          mkdir -p "$sdk/cmdline-tools"
+          mv "$RUNNER_TEMP/android-cli/cmdline-tools" "$sdk/cmdline-tools/latest"
+          cli="$sdk/cmdline-tools/latest/bin"
+          "$cli/sdkmanager" --sdk_root="$sdk" --licenses < <(yes)
+          "$cli/sdkmanager" --sdk_root="$sdk" 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools'
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "$cli" >> "$GITHUB_PATH"
+          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2

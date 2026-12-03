@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/common/widgets/gestures.dart';
 import 'package:flutter_hbb/mobile/widgets/android_direct_touch.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -27,6 +28,40 @@ Widget touchSurface(
     );
 
 void main() {
+  testWidgets('鼠标模式小幅移动保留起步位移', (tester) async {
+    final deltas = <Offset>[];
+    await tester.pumpWidget(RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        TapGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+          TapGestureRecognizer.new,
+          (instance) => instance.onTap = () {},
+        ),
+        CustomTouchGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+            CustomTouchGestureRecognizer>(
+          CustomTouchGestureRecognizer.new,
+          (instance) => instance
+            ..fineMousePan = true
+            ..onOneFingerPanUpdate = (details) => deltas.add(details.delta),
+        ),
+      },
+      child: const SizedBox.expand(),
+    ));
+
+    final finger = await tester.startGesture(const Offset(100, 100));
+    await finger.moveBy(const Offset(3, 0));
+    expect(deltas, isEmpty);
+    await finger.moveBy(const Offset(2, 0));
+    expect(deltas, [const Offset(5, 0)]);
+    await finger.up();
+
+    final next = await tester.startGesture(const Offset(130, 100));
+    await next.moveBy(const Offset(0, 5));
+    expect(deltas.last, const Offset(0, 5));
+    await next.up();
+  });
+
   testWidgets('单击和左键拖动成对发送，长按可右键拖动', (tester) async {
     final events = <Object>[];
     await tester.pumpWidget(touchSurface(events));

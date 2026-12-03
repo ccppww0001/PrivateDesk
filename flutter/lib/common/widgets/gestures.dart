@@ -39,12 +39,48 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
 
   var _currentState = GestureState.none;
   Timer? _debounceTimer;
+  bool fineMousePan = false;
+  Offset? _fineMousePanOrigin;
+  PointerDeviceKind? _fineMousePanKind;
+  bool _fineMouseHadMultipleFingers = false;
+
+  @override
+  DeviceGestureSettings? get gestureSettings =>
+      fineMousePan && !_fineMouseHadMultipleFingers
+          ? const DeviceGestureSettings(touchSlop: 2)
+          : super.gestureSettings;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) {
+    if (fineMousePan &&
+        event.kind == PointerDeviceKind.touch &&
+        (event.synthesized || (event.device == 0 && event.size == 0.1))) {
+      return false;
+    }
+    return super.isPointerAllowed(event);
+  }
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (fineMousePan) {
+      _fineMouseHadMultipleFingers = pointerCount > 0;
+      _fineMousePanOrigin =
+          _fineMouseHadMultipleFingers ? null : event.localPosition;
+      _fineMousePanKind = event.kind;
+    }
+    super.addAllowedPointer(event);
+  }
 
   void _init() {
     debugPrint("CustomTouchGestureRecognizer init");
     // onStart = (d) {};
     onUpdate = (d) {
       _debounceTimer?.cancel();
+      if (fineMousePan &&
+          _fineMouseHadMultipleFingers &&
+          d.pointerCount == 1) {
+        return;
+      }
       if (d.pointerCount == 1 && _currentState != GestureState.oneFingerPan) {
         onOneFingerStartDebounce(d);
       } else if (d.pointerCount == 2 &&
@@ -63,7 +99,11 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
         switch (_currentState) {
           case GestureState.oneFingerPan:
             if (onOneFingerPanUpdate != null) {
-              onOneFingerPanUpdate!(_getDragUpdateDetails(d));
+              final origin = fineMousePan ? _fineMousePanOrigin : null;
+              _fineMousePanOrigin = null;
+              // 第一次移动把通过识别门槛前的位移也送给本地光标。
+              onOneFingerPanUpdate!(_getDragUpdateDetails(d,
+                  delta: origin == null ? null : d.localFocalPoint - origin));
             }
             break;
           case GestureState.twoFingerScale:
@@ -114,6 +154,10 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
         default:
           break;
       }
+      if (fineMousePan) {
+        _currentState = GestureState.none;
+        return;
+      }
       _debounceTimer = Timer(Duration(milliseconds: 200), () {
         _currentState = GestureState.none;
       });
@@ -127,11 +171,13 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
       _currentState = GestureState.oneFingerPan;
       if (onOneFingerPanStart != null) {
         onOneFingerPanStart!(DragStartDetails(
-            localPosition: d.localFocalPoint, globalPosition: d.focalPoint));
+            localPosition: d.localFocalPoint,
+            globalPosition: d.focalPoint,
+            kind: fineMousePan ? _fineMousePanKind : null));
       }
     }
 
-    if (_currentState != GestureState.none) {
+    if (_currentState != GestureState.none && !fineMousePan) {
       _debounceTimer = Timer(Duration(milliseconds: 200), () {
         start(d);
         debugPrint("debounce start oneFingerPan");
@@ -162,11 +208,12 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     }
   }
 
-  DragUpdateDetails _getDragUpdateDetails(ScaleUpdateDetails d) =>
+  DragUpdateDetails _getDragUpdateDetails(ScaleUpdateDetails d,
+          {Offset? delta}) =>
       DragUpdateDetails(
           globalPosition: d.focalPoint,
           localPosition: d.localFocalPoint,
-          delta: d.focalPointDelta);
+          delta: delta ?? d.focalPointDelta);
 
   DragEndDetails _getDragEndDetails(ScaleEndDetails d) =>
       DragEndDetails(velocity: d.velocity);

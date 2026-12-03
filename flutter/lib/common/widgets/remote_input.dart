@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -63,6 +64,7 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
   final FFI ffi;
   final bool isCamera;
   final Set<PointerDeviceKind>? supportedDevices;
+  final bool androidMouseGestures;
   late final InputModel inputModel = ffi.inputModel;
   late final FfiModel ffiModel = ffi.ffiModel;
 
@@ -71,6 +73,7 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
     required this.ffi,
     this.isCamera = false,
     this.supportedDevices,
+    this.androidMouseGestures = false,
   });
 
   @override
@@ -88,7 +91,7 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
 ///   DoubleFiner -> right click
 ///   HoldDrag -> left drag
 class _RawTouchGestureDetectorRegionState
-    extends State<RawTouchGestureDetectorRegion> {
+    extends State<RawTouchGestureDetectorRegion> with WidgetsBindingObserver {
   Offset _cacheLongPressPosition = Offset(0, 0);
   // Timestamp of the last long press event.
   int _cacheLongPressPositionTs = 0;
@@ -111,6 +114,8 @@ class _RawTouchGestureDetectorRegionState
   Offset? _lastTapDownPositionForMouseMode;
   // Cache global position for onTap (which lacks position info).
   Offset? _lastTapDownGlobalPosition;
+  bool _mouseLongPressHeld = false;
+  Offset _mouseLongPressOffset = Offset.zero;
 
   FFI get ffi => widget.ffi;
   FfiModel get ffiModel => widget.ffiModel;
@@ -120,10 +125,51 @@ class _RawTouchGestureDetectorRegionState
   bool get canvasLocked => isMobile && ffi.canvasModel.locked;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didUpdateWidget(covariant RawTouchGestureDetectorRegion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.androidMouseGestures ||
+        !inputModel.keyboardPerm ||
+        ffiModel.viewOnly) {
+      unawaited(_releaseMouseLongPress());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      unawaited(_releaseMouseLongPress());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_releaseMouseLongPress());
+    super.dispose();
+  }
+
+  Future<void> _releaseMouseLongPress() async {
+    if (!_mouseLongPressHeld) return;
+    _mouseLongPressHeld = false;
+    await inputModel.releaseDirectTouchButton(MouseButtons.left);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return RawGestureDetector(
+    final detector = RawGestureDetector(
       child: widget.child,
       gestures: makeGestures(context),
+    );
+    if (!widget.androidMouseGestures) return detector;
+    return Listener(
+      onPointerCancel: (_) => unawaited(_releaseMouseLongPress()),
+      child: detector,
     );
   }
 
@@ -254,6 +300,10 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onLongPressUp() async {
+    if (_mouseLongPressHeld) {
+      await _releaseMouseLongPress();
+      return;
+    }
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -265,6 +315,19 @@ class _RawTouchGestureDetectorRegionState
   // for mobiles
   onLongPress() async {
     if (isNotTouchBasedDevice()) {
+      return;
+    }
+    if (widget.androidMouseGestures &&
+        lastDeviceKind == PointerDeviceKind.touch) {
+      if (shouldBlockMouseModeEvent() ||
+          !inputModel.keyboardPerm ||
+          ffiModel.viewOnly) {
+        return;
+      }
+      // 长按按住左键，交给抬手或取消事件释放。
+      _mouseLongPressOffset = Offset.zero;
+      _mouseLongPressHeld = true;
+      await inputModel.tapDown(MouseButtons.left);
       return;
     }
     if (!ffi.ffiModel.isPeerMobile) {
@@ -288,6 +351,16 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onLongPressMoveUpdate(LongPressMoveUpdateDetails d) async {
+    if (_mouseLongPressHeld) {
+      final delta = d.localOffsetFromOrigin - _mouseLongPressOffset;
+      _mouseLongPressOffset = d.localOffsetFromOrigin;
+      if (inputModel.relativeMouseMode.value) {
+        await inputModel.sendMobileRelativeMouseMove(delta.dx, delta.dy);
+      } else {
+        await ffi.cursorModel.updatePan(delta, d.localPosition, false);
+      }
+      return;
+    }
     if (!ffiModel.isPeerMobile || isNotTouchBasedDevice()) {
       return;
     }
@@ -310,7 +383,7 @@ class _RawTouchGestureDetectorRegionState
 
   onDoubleFinerTap(TapDownDetails d) async {
     lastDeviceKind = d.kind;
-    if (isNotTouchBasedDevice()) {
+    if (isNotTouchBasedDevice() || _mouseLongPressHeld) {
       return;
     }
 
@@ -474,6 +547,8 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
 
+    // Android 鼠标模式由画布区域统一区分滚动与捏合。
+    if (widget.androidMouseGestures) return;
     if (canvasLocked) return;
 
     if ((isDesktop || isWebDesktop)) {
@@ -498,6 +573,7 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onTwoFingerScaleEnd(ScaleEndDetails d) async {
+    if (widget.androidMouseGestures) return;
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -593,7 +669,9 @@ class _RawTouchGestureDetectorRegionState
           ..onTwoFingerScaleStart = onTwoFingerScaleStart
           ..onTwoFingerScaleUpdate = onTwoFingerScaleUpdate
           ..onTwoFingerScaleEnd = onTwoFingerScaleEnd
-          ..onThreeFingerVerticalDragUpdate = onThreeFingerVerticalDragUpdate;
+          ..onThreeFingerVerticalDragUpdate = widget.androidMouseGestures
+              ? null
+              : onThreeFingerVerticalDragUpdate;
       }),
     };
   }

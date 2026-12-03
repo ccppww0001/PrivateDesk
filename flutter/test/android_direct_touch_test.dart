@@ -9,9 +9,11 @@ Widget touchSurface(
   List<Object> events, {
   Future<bool> Function(Offset)? moveCursor,
   bool enabled = true,
+  bool handleSingleTouch = true,
 }) =>
     AndroidDirectTouch(
       enabled: enabled,
+      handleSingleTouch: handleSingleTouch,
       moveCursor: moveCursor ??
           (position) async {
             events.add(position);
@@ -20,7 +22,6 @@ Widget touchSurface(
       press: (button) async => events.add('down ${button.name}'),
       release: (button) async => events.add('up ${button.name}'),
       scroll: (steps) async => events.add('scroll'),
-      pan: (delta) => events.add('pan'),
       zoom: (factor, focalPoint) => events.add('zoom'),
       child: const SizedBox.expand(),
     );
@@ -90,6 +91,40 @@ void main() {
     await tester.pump();
     expect(events, isNotEmpty);
     expect(events, everyElement('zoom'));
+  });
+
+  testWidgets('横向同向双指移动无动作，斜向移动只发送滚轮', (tester) async {
+    final events = <Object>[];
+    await tester.pumpWidget(touchSurface(events));
+
+    final first = await tester.startGesture(const Offset(100, 100));
+    final second = await tester.startGesture(const Offset(160, 100));
+    // 模拟一根手指先收到较大的位移事件，第二根手指随后跟上。
+    await second.moveBy(const Offset(45, 0));
+    await tester.pump();
+    expect(events, isEmpty);
+    await first.moveBy(const Offset(45, 0));
+    await tester.pump();
+    expect(events, isEmpty);
+
+    await second.moveBy(const Offset(30, 25));
+    await first.moveBy(const Offset(30, 25));
+    await tester.pump();
+    expect(events.whereType<String>(), ['scroll']);
+    await first.up();
+    await second.up();
+  });
+
+  testWidgets('鼠标模式下画布手势监听不重复处理单指', (tester) async {
+    final events = <Object>[];
+    await tester.pumpWidget(
+      touchSurface(events, handleSingleTouch: false),
+    );
+    final finger = await tester.startGesture(const Offset(100, 100));
+    await tester.pump(kLongPressTimeout);
+    await finger.up();
+    await tester.pump();
+    expect(events, isEmpty);
   });
 
   testWidgets('取消待定位的长按，权限撤销时释放已按下的键', (tester) async {

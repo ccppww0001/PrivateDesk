@@ -313,13 +313,12 @@ class _GestureHelpState extends State<GestureHelp> {
                                   ? '${translate("Two-Finger Move")} ↕'
                                   : translate("Three-Finger vertically"),
                               translate("Mouse Wheel")),
-                          GestureInfo(
-                              width,
-                              GestureIcons.iconGestureFDrag,
-                              widget.androidDirectTouch
-                                  ? '${translate("Two-Finger Move")} ↔'
-                                  : translate("Two-Finger Move"),
-                              translate("Canvas Move")),
+                          if (!widget.androidDirectTouch)
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFDrag,
+                                translate("Two-Finger Move"),
+                                translate("Canvas Move")),
                           GestureInfo(
                               width,
                               GestureIcons.iconGesturePinch,
@@ -334,24 +333,39 @@ class _GestureHelpState extends State<GestureHelp> {
                               translate("Left Mouse")),
                           GestureInfo(
                               width,
-                              GestureIcons.iconGesturePressHold,
-                              translate("One-Long Tap"),
+                              widget.androidDirectTouch
+                                  ? GestureIcons.iconGestureFTap_
+                                  : GestureIcons.iconGesturePressHold,
+                              widget.androidDirectTouch
+                                  ? translate("Two-Finger Tap")
+                                  : translate("One-Long Tap"),
                               translate("Right Mouse")),
                           GestureInfo(
                               width,
                               GestureIcons.iconGestureFSwipeRight,
                               translate("Double Tap & Move"),
                               translate("Mouse Drag")),
+                          if (widget.androidDirectTouch)
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGesturePressHold,
+                                translate("One-Long Tap"),
+                                translate("Left Mouse")),
                           GestureInfo(
                               width,
-                              GestureIcons.iconGestureFThreeFingers,
-                              translate("Three-Finger vertically"),
+                              widget.androidDirectTouch
+                                  ? GestureIcons.iconGestureFDragUpDown_
+                                  : GestureIcons.iconGestureFThreeFingers,
+                              widget.androidDirectTouch
+                                  ? '${translate("Two-Finger Move")} ↕'
+                                  : translate("Three-Finger vertically"),
                               translate("Mouse Wheel")),
-                          GestureInfo(
-                              width,
-                              GestureIcons.iconGestureFDrag,
-                              translate("Two-Finger Move"),
-                              translate("Canvas Move")),
+                          if (!widget.androidDirectTouch)
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFDrag,
+                                translate("Two-Finger Move"),
+                                translate("Canvas Move")),
                           GestureInfo(
                               width,
                               GestureIcons.iconGesturePinch,

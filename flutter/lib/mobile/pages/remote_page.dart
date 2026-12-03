@@ -574,8 +574,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                     inputModel.isPhysicalMouse.value;
                                 final directTouch = _canUseDirectTouch &&
                                     gFFI.ffiModel.touchMode;
-                                final body =
-                                    getBodyForMobile(directTouch: directTouch);
+                                final mouseGestures =
+                                    _usesAndroidMouseGestures && !physical;
+                                final body = getBodyForMobile(
+                                    directTouch: directTouch,
+                                    mouseGestures: mouseGestures);
                                 return Container(
                                   color: MyTheme.canvasColor,
                                   child: physical
@@ -588,6 +591,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                                   PointerDeviceKind.invertedStylus,
                                                 }
                                               : null,
+                                          androidMouseGestures: mouseGestures,
                                           child: body,
                                           ffi: gFFI,
                                         ),
@@ -731,54 +735,59 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       gFFI.ffiModel.isPeerWindows &&
       !inputModel.relativeMouseMode.value;
 
-  bool get _canSendDirectTouch =>
-      _canUseDirectTouch &&
-      gFFI.ffiModel.touchMode &&
-      gFFI.ffiModel.pi.isSet.value &&
-      !gFFI.ffiModel.viewOnly &&
-      inputModel.keyboardPerm;
+  bool get _usesAndroidMouseGestures =>
+      isAndroid && gFFI.ffiModel.isPeerWindows && !gFFI.ffiModel.touchMode;
 
-  Widget _buildDirectTouch(Widget image) {
+  Widget _buildDirectTouch(Widget image, {required bool handleSingleTouch}) {
     final ffi = gFFI;
     final input = inputModel;
     final canvas = ffi.canvasModel;
+    bool canSend() =>
+        (handleSingleTouch
+            ? _canUseDirectTouch && ffi.ffiModel.touchMode
+            : _usesAndroidMouseGestures) &&
+        ffi.ffiModel.pi.isSet.value &&
+        !ffi.ffiModel.viewOnly &&
+        input.keyboardPerm;
     MouseButtons mouseButton(DirectTouchButton button) =>
         button == DirectTouchButton.left ? MouseButtons.left : MouseButtons.right;
 
     return Positioned.fill(
       child: AndroidDirectTouch(
         key: _directTouchKey,
-        enabled: _canSendDirectTouch,
+        enabled: canSend(),
+        handleSingleTouch: handleSingleTouch,
         moveCursor: (p) async =>
-            _canSendDirectTouch && await ffi.cursorModel.move(p.dx, p.dy),
+            handleSingleTouch && canSend() &&
+            await ffi.cursorModel.move(p.dx, p.dy),
         press: (button) async {
-          if (_canSendDirectTouch) await input.tapDown(mouseButton(button));
+          if (canSend()) await input.tapDown(mouseButton(button));
         },
         release: (button) => input.releaseDirectTouchButton(mouseButton(button)),
         scroll: (steps) async {
-          if (_canSendDirectTouch) await input.scroll(steps);
-        },
-        pan: (delta) {
-          if (!canvas.locked) {
-            canvas.panX(delta.dx);
-            canvas.panY(delta.dy);
-          }
+          if (canSend() && !isSpecialHoldDragActive) await input.scroll(steps);
         },
         zoom: (factor, focalPoint) {
-          if (!canvas.locked) canvas.updateScale(factor, focalPoint);
+          if (!canvas.locked && !isSpecialHoldDragActive) {
+            canvas.updateScale(factor, focalPoint);
+          }
         },
         child: image,
       ),
     );
   }
 
-  Widget getBodyForMobile({bool directTouch = false}) {
+  Widget getBodyForMobile(
+      {bool directTouch = false, bool mouseGestures = false}) {
     return Container(
         color: MyTheme.canvasColor,
         child: Stack(children: () {
           final image = ImagePaint(ffiModel: gFFI.ffiModel);
           final paints = [
-            if (directTouch) _buildDirectTouch(image) else image,
+            if (directTouch || mouseGestures)
+              _buildDirectTouch(image, handleSingleTouch: directTouch)
+            else
+              image,
             Positioned(
               top: 10,
               right: 10,

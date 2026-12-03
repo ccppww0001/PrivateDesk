@@ -6,7 +6,7 @@ import 'package:flutter/widgets.dart';
 
 enum DirectTouchButton { left, right }
 
-enum _PairGesture { scroll, pan, zoom }
+enum _PairGesture { scroll, zoom }
 
 class _Drag {
   _Drag(this.button, this.origin, this.generation) : lastPosition = origin;
@@ -28,8 +28,8 @@ class AndroidDirectTouch extends StatefulWidget {
     required this.press,
     required this.release,
     required this.scroll,
-    required this.pan,
     required this.zoom,
+    this.handleSingleTouch = true,
   });
 
   final Widget child;
@@ -38,8 +38,8 @@ class AndroidDirectTouch extends StatefulWidget {
   final Future<void> Function(DirectTouchButton) press;
   final Future<void> Function(DirectTouchButton) release;
   final Future<void> Function(int) scroll;
-  final ValueChanged<Offset> pan;
   final void Function(double, Offset) zoom;
+  final bool handleSingleTouch;
 
   @override
   State<AndroidDirectTouch> createState() => AndroidDirectTouchState();
@@ -74,7 +74,10 @@ class AndroidDirectTouchState extends State<AndroidDirectTouch>
   @override
   void didUpdateWidget(covariant AndroidDirectTouch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.enabled != oldWidget.enabled) cancel();
+    if (widget.enabled != oldWidget.enabled ||
+        widget.handleSingleTouch != oldWidget.handleSingleTouch) {
+      cancel();
+    }
   }
 
   @override
@@ -142,6 +145,7 @@ class AndroidDirectTouchState extends State<AndroidDirectTouch>
     }
     switch (_contacts.length) {
       case 1:
+        if (!widget.handleSingleTouch) break;
         _origin = event.localPosition;
         _longPress = Timer(kLongPressTimeout, () {
           _startDrag(DirectTouchButton.right);
@@ -267,28 +271,23 @@ class AndroidDirectTouchState extends State<AndroidDirectTouch>
     if (_pairGesture == null) {
       final firstDelta = first - _pairStart[pointers[0]]!;
       final secondDelta = second - _pairStart[pointers[1]]!;
+      // 两根手指的移动事件可能先后到达，等两边都有移动再判定。
+      if (firstDelta.distance < 2 || secondDelta.distance < 2) return;
       final sameDirection =
           firstDelta.dx * secondDelta.dx + firstDelta.dy * secondDelta.dy > 0;
       final translation = math.max(centerDelta.dx.abs(), centerDelta.dy.abs());
       final pinch = math.max(_minimumPinch, _pairSpan * _pinchRatio);
-      if (spanDelta >= pinch && spanDelta >= translation * 2) {
-        // 单个触点先收到事件时，预留余量给另一根手指跟上。
-        if (firstDelta.distance < 2 || secondDelta.distance < 2) {
-          if (spanDelta < pinch * 2) return;
+      if (sameDirection) {
+        if (centerDelta.dy.abs() < kTouchSlop || spanDelta >= translation) {
+          return;
         }
+        _pairGesture = _PairGesture.scroll;
+        final generation = _generation;
+        _enqueue(() async {
+          if (_isCurrent(generation)) await widget.moveCursor(previousCenter);
+        });
+      } else if (spanDelta >= pinch && spanDelta >= translation * 2) {
         _pairGesture = _PairGesture.zoom;
-      } else if (sameDirection &&
-          translation >= kTouchSlop &&
-          spanDelta < translation) {
-        _pairGesture = centerDelta.dy.abs() >= centerDelta.dx.abs()
-            ? _PairGesture.scroll
-            : _PairGesture.pan;
-        if (_pairGesture == _PairGesture.scroll) {
-          final generation = _generation;
-          _enqueue(() async {
-            if (_isCurrent(generation)) await widget.moveCursor(previousCenter);
-          });
-        }
       } else {
         return;
       }
@@ -304,9 +303,6 @@ class AndroidDirectTouchState extends State<AndroidDirectTouch>
             if (_isCurrent(generation)) await widget.scroll(steps);
           });
         }
-        break;
-      case _PairGesture.pan:
-        widget.pan(centerDelta);
         break;
       case _PairGesture.zoom:
         if (_pairSpan > 0 && span > 0) {

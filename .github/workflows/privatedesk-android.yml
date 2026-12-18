@@ -65,12 +65,12 @@ jobs:
         working-directory: flutter
         run: flutter test test/android_direct_touch_test.dart
 
-      - name: Use the official RustDesk 1.5.3 Android native libraries
+      - name: Use the official RustDesk 1.5.5 Android native libraries
         run: |
           # 触控改动位于 Flutter 层，复用对应基线发布包的原生核心。
-          upstream="$RUNNER_TEMP/rustdesk-1.5.3-upstream.apk"
-          curl --fail --location --retry 3 https://github.com/rustdesk/rustdesk/releases/download/1.5.3/rustdesk-1.5.3-aarch64-signed.apk --output "$upstream"
-          echo "6b3aca1a7e68c3f80e5abe7ec3bea3e5ff445a03cf77131ff79a1ee4270288ff  $upstream" | sha256sum --check
+          upstream="$RUNNER_TEMP/rustdesk-1.5.5-upstream.apk"
+          curl --fail --location --retry 3 https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-aarch64-signed.apk --output "$upstream"
+          echo "44070174170b24618cb8539355173fa2e5bb158835a408a751ac52c58baea67f  $upstream" | sha256sum --check
           libs=flutter/android/app/src/main/jniLibs/arm64-v8a
           mkdir -p "$libs"
           unzip -q -j "$upstream" lib/arm64-v8a/librustdesk.so lib/arm64-v8a/libc++_shared.so -d "$libs"

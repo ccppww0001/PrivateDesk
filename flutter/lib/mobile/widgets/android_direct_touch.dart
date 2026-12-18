@@ -47,7 +47,7 @@ class AndroidDirectTouch extends StatefulWidget {
 
 class AndroidDirectTouchState extends State<AndroidDirectTouch>
     with WidgetsBindingObserver {
-  static const _scrollStep = 4.0;
+  static const _scrollStep = 5.0;
   static const _minimumPinch = 8.0;
   static const _pinchRatio = 0.04;
 

@@ -22,7 +22,7 @@ Widget touchSurface(
           },
       press: (button) async => events.add('down ${button.name}'),
       release: (button) async => events.add('up ${button.name}'),
-      scroll: (steps) async => events.add('scroll'),
+      scroll: (steps) async => events.add('scroll $steps'),
       zoom: (factor, focalPoint) => events.add('zoom'),
       child: const SizedBox.expand(),
     );
@@ -102,10 +102,10 @@ void main() {
     await first.moveBy(const Offset(0, 24));
     await second.moveBy(const Offset(0, 26));
     await tester.pump();
-    expect(events.whereType<String>(), ['scroll']);
+    expect(events.whereType<String>(), ['scroll 5']);
     await second.moveBy(const Offset(20, 20));
     await tester.pump();
-    expect(events.whereType<String>(), ['scroll', 'scroll']);
+    expect(events.whereType<String>(), ['scroll 5', 'scroll 2']);
     final third = await tester.startGesture(const Offset(210, 120));
     events.clear();
     await first.moveBy(const Offset(0, 40));
@@ -145,7 +145,7 @@ void main() {
     await second.moveBy(const Offset(30, 25));
     await first.moveBy(const Offset(30, 25));
     await tester.pump();
-    expect(events.whereType<String>(), ['scroll']);
+    expect(events.whereType<String>(), ['scroll 5']);
     await first.up();
     await second.up();
   });

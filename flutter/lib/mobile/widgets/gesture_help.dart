@@ -310,7 +310,7 @@ class _GestureHelpState extends State<GestureHelp> {
                                   ? GestureIcons.iconGestureFDragUpDown_
                                   : GestureIcons.iconGestureFThreeFingers,
                               widget.androidDirectTouch
-                                  ? '${translate("Two-Finger Move")} ↕'
+                                  ? translate("Two-Finger Move")
                                   : translate("Three-Finger vertically"),
                               translate("Mouse Wheel")),
                           if (!widget.androidDirectTouch)
@@ -357,7 +357,7 @@ class _GestureHelpState extends State<GestureHelp> {
                                   ? GestureIcons.iconGestureFDragUpDown_
                                   : GestureIcons.iconGestureFThreeFingers,
                               widget.androidDirectTouch
-                                  ? '${translate("Two-Finger Move")} ↕'
+                                  ? translate("Two-Finger Move")
                                   : translate("Three-Finger vertically"),
                               translate("Mouse Wheel")),
                           if (!widget.androidDirectTouch)

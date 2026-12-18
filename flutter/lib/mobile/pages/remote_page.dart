@@ -7,6 +7,7 @@ import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_direct_touch.dart';
+import 'package:flutter_hbb/mobile/widgets/edge_toolbar_button.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse_widgets.dart';
 import 'package:flutter_hbb/mobile/widgets/gesture_help.dart';
@@ -91,6 +92,11 @@ class RemotePage extends StatefulWidget {
 
 class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Timer? _timer;
+  static const _rightBarKey = 'privatedesk-toolbar-right';
+  late bool _rightBar =
+      isAndroid && bind.mainGetLocalOption(key: _rightBarKey) == 'Y';
+  Alignment _buttonEdge = Alignment.bottomRight;
+
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
   String _value = '';
@@ -235,7 +241,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   // For client side
-  // When swithing from other app to this app, try to sync clipboard.
+  // When switching from other app to this app, try to sync clipboard.
   void trySyncClipboard() {
     gFFI.invokeMethod("try_sync_clipboard");
   }
@@ -488,7 +494,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   Widget _bottomWidget() => _showGestureHelp
       ? getGestureHelp()
-      : (_showBar && gFFI.ffiModel.pi.displays.isNotEmpty
+      : (_showBar && !_rightBar && gFFI.ffiModel.pi.displays.isNotEmpty
           ? getBottomAppBar()
           : Offstage());
 
@@ -496,7 +502,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final keyboardIsVisible =
         keyboardVisibilityController.isVisible && _showEdit;
-    final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;
+    final edgeButton = isAndroid && !_showBar && !keyboardIsVisible && !_showGestureHelp;
+    final showActionButton = (!_showBar && !isAndroid) || keyboardIsVisible || _showGestureHelp;
 
     return WillPopScope(
       onWillPop: () async {
@@ -549,7 +556,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       : Offstage(),
                 ],
               )),
-          body: Obx(
+          body: _layoutToolbar(edgeButton, Obx(
             () => getRawPointerAndKeyBody(Overlay(
               initialEntries: [
                 OverlayEntry(builder: (context) {
@@ -581,7 +588,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                     mouseGestures: mouseGestures);
                                 return Container(
                                   color: MyTheme.canvasColor,
-                                  child: physical
+                                  child: withKeyHelpTools(physical
                                       ? body
                                       : RawTouchGestureDetectorRegion(
                                           // 新分支接管手指，触控笔沿用原识别器。
@@ -594,7 +601,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                           androidMouseGestures: mouseGestures,
                                           child: body,
                                           ffi: gFFI,
-                                        ),
+                                        )),
                                 );
                               });
                             }),
@@ -603,8 +610,31 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 })
               ],
             )),
-          )),
+          ))),
     );
+  }
+
+  Widget _layoutToolbar(bool edgeButton, Widget canvas) {
+    // 工具栏与画布平级，拖动按钮不会向远端发送鼠标事件。
+    if (!isAndroid) return canvas;
+    return Row(children: [
+      Expanded(
+        child: Stack(fit: StackFit.expand, children: [
+          canvas,
+          if (edgeButton)
+            SafeArea(
+              child: EdgeToolbarButton(
+                initialEdge: _buttonEdge,
+                onDock: (edge) => _buttonEdge = edge,
+                onPressed: () => setState(() => _showBar = true),
+              ),
+            ),
+        ]),
+      ),
+      if (_rightBar && _showBar && !_showGestureHelp &&
+          Provider.of<FfiModel>(context).pi.displays.isNotEmpty)
+        getBottomAppBar(),
+    ]);
   }
 
   bool _handleLocalKeyEvent(KeyEvent event) => handleMobileLocalKeyEvent(event,
@@ -628,14 +658,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   Widget getBottomAppBar() {
     final ffiModel = Provider.of<FfiModel>(context);
-    return BottomAppBar(
-      elevation: 10,
-      color: MyTheme.accent,
-      child: Row(
-        mainAxisSize: MainAxisSize.max,
+    final color = isAndroid && Theme.of(context).brightness == Brightness.dark
+        ? Colors.black
+        : MyTheme.accent;
+    final axis = _rightBar ? Axis.vertical : Axis.horizontal;
+    final controls = Flex(
+        direction: axis,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          Row(
+          Flex(
+              direction: axis,
               children: <Widget>[
                     IconButton(
                       color: Colors.white,
@@ -644,14 +676,17 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                         clientClose(sessionId, gFFI);
                       },
                     ),
-                    IconButton(
-                      color: Colors.white,
-                      icon: Icon(Icons.tv),
-                      onPressed: () {
-                        setState(() => _showEdit = false);
-                        showOptions(context, widget.id, gFFI.dialogManager);
-                      },
-                    )
+                    if (bind.mainGetBuildinOption(
+                            key: kOptionHideToolbarDisplaySettings) !=
+                        'Y')
+                      IconButton(
+                        color: Colors.white,
+                        icon: Icon(Icons.tv),
+                        onPressed: () {
+                          setState(() => _showEdit = false);
+                          showOptions(context, widget.id, gFFI.dialogManager);
+                        },
+                      )
                   ] +
                   (isWebDesktop || ffiModel.viewOnly || !ffiModel.keyboard
                       ? []
@@ -673,14 +708,17 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                   color: Colors.white,
                                   icon: Icon(Icons.keyboard),
                                   onPressed: openKeyboard),
-                              IconButton(
-                                color: Colors.white,
-                                icon: Icon(gFFI.ffiModel.touchMode
-                                    ? Icons.touch_app
-                                    : Icons.mouse),
-                                onPressed: () => setState(
-                                    () => _showGestureHelp = !_showGestureHelp),
-                              ),
+                              if (bind.mainGetBuildinOption(
+                                      key: kOptionHideToolbarKeyboardSettings) !=
+                                  'Y')
+                                IconButton(
+                                  color: Colors.white,
+                                  icon: Icon(gFFI.ffiModel.touchMode
+                                      ? Icons.touch_app
+                                      : Icons.mouse),
+                                  onPressed: () => setState(
+                                      () => _showGestureHelp = !_showGestureHelp),
+                                ),
                             ]) +
                   (isWeb
                       ? []
@@ -713,7 +751,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                   ]),
           Obx(() => IconButton(
                 color: Colors.white,
-                icon: Icon(Icons.expand_more),
+                icon: Icon(_rightBar ? Icons.chevron_right : Icons.expand_more),
                 onPressed: gFFI.ffiModel.waitForFirstImage.isTrue
                     ? null
                     : () {
@@ -721,6 +759,25 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       },
               )),
         ],
+      );
+    if (!isAndroid) return BottomAppBar(elevation: 10, color: color, child: controls);
+    // 横屏或软键盘缩小可用空间时，仍能滚动到末尾的收起按钮。
+    return Material(
+      color: color,
+      child: SafeArea(
+        top: _rightBar,
+        left: !_rightBar,
+        child: LayoutBuilder(builder: (_, bounds) {
+          return SingleChildScrollView(
+            scrollDirection: axis,
+            child: ConstrainedBox(
+              constraints: _rightBar
+                  ? BoxConstraints(minHeight: bounds.maxHeight)
+                  : BoxConstraints(minWidth: bounds.maxWidth),
+              child: controls,
+            ),
+          );
+        }),
       ),
     );
   }
@@ -729,6 +786,27 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       !gFFI.ffiModel.isPeerAndroid &&
       !gFFI.canvasModel.cursorEmbedded &&
       !gFFI.inputModel.relativeMouseMode.value;
+
+  // The key bar sits above the canvas, outside its gesture region: a touch on the bar must not
+  // also reach the canvas recognizers, which would send it to the remote as a mouse event.
+  // The cursor and the touch-mode virtual mouse stay above the bar, as they were inside the canvas
+  // stack. The mouse-mode virtual mouse stays inside the region: see getBodyForMobile.
+  Widget withKeyHelpTools(Widget body) => Stack(children: [
+        Positioned.fill(child: body),
+        Obx(() {
+          final chatKeyboardRequested =
+              gFFI.chatModel.softKeyboardRequested.value;
+          return KeyHelpTools(
+              keyboardIsVisible: keyboardVisibilityController.isVisible &&
+                  (_showEdit || chatKeyboardRequested),
+              showGestureHelp: _showGestureHelp);
+        }),
+        if (showCursorPaint) CursorPaint(widget.id),
+        if (gFFI.ffiModel.touchMode)
+          FloatingMouse(
+            ffi: gFFI,
+          ),
+      ]);
 
   bool get _canUseDirectTouch =>
       isAndroid &&
@@ -793,14 +871,6 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               right: 10,
               child: QualityMonitor(gFFI.qualityMonitorModel),
             ),
-            Obx(() {
-              final chatKeyboardRequested =
-                  gFFI.chatModel.softKeyboardRequested.value;
-              return KeyHelpTools(
-                  keyboardIsVisible: keyboardVisibilityController.isVisible &&
-                      (_showEdit || chatKeyboardRequested),
-                  showGestureHelp: _showGestureHelp);
-            }),
             SizedBox(
               width: 0,
               height: 0,
@@ -832,14 +902,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                     ).workaroundFreezeLinuxMint(),
             ),
           ];
-          if (showCursorPaint) {
-            paints.add(CursorPaint(widget.id));
-          }
-          if (gFFI.ffiModel.touchMode) {
-            paints.add(FloatingMouse(
-              ffi: gFFI,
-            ));
-          } else {
+          // Holding a virtual button while another finger drags needs both pointers in the canvas
+          // recognizers (isSpecialHoldDragActive), so these stay inside the gesture region.
+          if (!gFFI.ffiModel.touchMode) {
             paints.add(FloatingMouseWidgets(
               ffi: gFFI,
             ));
@@ -902,6 +967,17 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     final x = 120.0;
     final y = size.height;
     final mobileActionMenus = _getMobileActionMenus();
+    if (isAndroid) {
+      final chinese = Localizations.localeOf(context).languageCode == 'zh';
+      mobileActionMenus.add(TTextMenu(
+        child: Text(chinese ? '工具栏放在右侧' : 'Show toolbar on the right'),
+        trailingIcon: Icon(_rightBar ? Icons.check_box : Icons.check_box_outline_blank),
+        onPressed: () {
+          setState(() => _rightBar = !_rightBar);
+          bind.mainSetLocalOption(key: _rightBarKey, value: _rightBar ? 'Y' : 'N');
+        },
+      ));
+    }
     final menus = toolbarControls(context, id, gFFI);
 
     final List<PopupMenuEntry<int>> more = [
@@ -975,6 +1051,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       VoiceCallStatus.waitingForResponse,
       VoiceCallStatus.connected
     ].contains(gFFI.chatModel.voiceCallStatus.value);
+    if (!isInVoice &&
+        bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) == 'Y') {
+      onPressedTextChat(id);
+      return;
+    }
     final menus = [
       makeTextMenu('Text chat', Icon(Icons.message, color: MyTheme.accent),
           () => onPressedTextChat(widget.id)),

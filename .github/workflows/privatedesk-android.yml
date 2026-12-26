@@ -96,7 +96,7 @@ jobs:
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/compare/$source_sha...$GITHUB_SHA" | jq -e '
             (.status == "ahead" or .status == "identical") and (.files | length < 300) and
-            all(.files[]; (.status != "renamed") and (.filename | test("^(src/client/android_video\\.rs$|flutter/lib/|flutter/test/|flutter/android/app/src/main/kotlin/|docs/|\\.github/workflows/privatedesk-android\\.yml$)")))'
+            all(.files[]; (.status != "renamed") and (.filename | test("^(src/client(\\.rs|/android_video\\.rs)$|flutter/lib/|flutter/test/|flutter/android/app/src/main/kotlin/|docs/|\\.github/workflows/privatedesk-android\\.yml$)")))'
 
       - name: Restore bridge for this commit
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c

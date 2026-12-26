@@ -1381,6 +1381,7 @@ class _AndroidVideo {
   final info = ValueNotifier<Map<String, dynamic>>({});
   bool enabled = isAndroid && bind.mainGetLocalOption(key: _option) != 'N';
   bool _ready = false;
+  bool _preparing = false;
   bool _active = true;
   bool _disposed = false;
   String? _configuration;
@@ -1389,6 +1390,17 @@ class _AndroidVideo {
   _AndroidVideo(this.peer) {
     if (!isAndroid) return;
     _channel.setMethodCallHandler(_onEvent);
+    if (enabled) {
+      _pending = _pending.then((_) async {
+        if (_disposed || !enabled || !_active) return;
+        try {
+          _preparing = true;
+          await _channel.invokeMethod<void>('prepare', {'peer': peer});
+        } catch (e) {
+          debugPrint('Android video preparation: $e');
+        }
+      });
+    }
     gFFI.imageModel.addListener(_update);
     gFFI.ffiModel.addListener(_update);
   }
@@ -1423,29 +1435,31 @@ class _AndroidVideo {
         width == pi.displays[display].width &&
         height == pi.displays[display].height;
     final config = valid ? '$display:$width:$height' : null;
-    if (config == _configuration) return;
+    if (config == _configuration && !(_preparing && (!_active || !enabled))) return;
+    _preparing = false;
     final hadTexture = (info.value['textureId'] as int? ?? -1) >= 0;
     _configuration = config;
     _fallbackRequested = false;
     info.value = {};
     _pending = _pending.then((_) async {
       try {
-        await _channel.invokeMethod<bool>('stop');
-        if (config == null || _disposed || config != _configuration) {
-          if (config == null && hadTexture && _active && !_disposed &&
+        if (config != _configuration || _disposed) return;
+        if (config == null) {
+          await _channel.invokeMethod<bool>('stop');
+          if (hadTexture && _active && !_disposed &&
               _configuration == null && display >= 0 && display < pi.displays.length) {
             await bind.sessionRefresh(sessionId: gFFI.sessionId, display: display);
           }
           return;
         }
-        final started = await _channel.invokeMethod<bool>('start', {
+        final started = await _channel.invokeMethod<String>('start', {
           'peer': peer, 'display': display,
           'width': width, 'height': height,
         });
         if (!_disposed && config == _configuration) {
-          if (started == true) {
+          if (started == 'refresh') {
             await bind.sessionRefresh(sessionId: gFFI.sessionId, display: display);
-          } else {
+          } else if (started != 'reused') {
             info.value = {'reason': '创建视频纹理失败'};
           }
         }
@@ -1592,6 +1606,11 @@ class CursorPaint extends StatelessWidget {
           scale: s2),
     );
   }
+}
+
+int _rate(Map<String, dynamic> info, String key) {
+  final ms = info['statsMs'] as int? ?? 0;
+  return ms >= 1000 ? (info[key] as int? ?? 0) * 1000 ~/ ms : 0;
 }
 
 void showOptions(
@@ -1784,10 +1803,12 @@ void showOptions(
                 dense: true,
                 title: Text('解码器：${info['decoder']}'),
                 subtitle: Text(
-                    '视频输入 ${gFFI.qualityMonitorModel.data.fps ?? '—'} 帧/秒 · 硬解输出 ${info['fps']} 帧/秒\n'
-                    '纹理消费 ${info['textureFps']} 帧/秒 · 屏幕 ${info['refreshHz']} 赫兹\n'
-                    '解码 ${(info['decodeMs'] as num? ?? 0).toStringAsFixed(2)} 毫秒 · '
-                    '低延迟模式${info['lowLatency'] == true ? '已开启' : '未开启'}'),
+                    '解码输入 ${_rate(info, 'submittedFrames')} · 硬解输出 ${info['fps']} · 纹理取用 ${info['textureFps']} 帧/秒\n'
+                    '屏幕 ${info['refreshHz']} 赫兹 · 平均解码 ${(info['decodeMs'] as num? ?? 0).toStringAsFixed(2)} 毫秒\n'
+                    '低延迟：${info['lowLatencyStatus']}\n'
+                    '首帧：${info['reused'] == true ? '已复用' : '重新请求'}\n'
+                    'HDR10 能力：屏幕${info['displayHdr10'] == true ? '支持' : '未声明'}，解码器${info['decoderHdr10'] == true ? '支持' : '未声明'}\n'
+                    '当前传输：标准动态范围'),
               ),
           ]),
         ),

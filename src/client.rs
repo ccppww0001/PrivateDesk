@@ -4083,7 +4083,8 @@ pub fn start_video_thread<F, T>(
                                         }
                                     }
                                 }
-                                if accepted {
+                                // 初次接管时同一关键帧也交给软件画布，避免再次要求远端重建编码器。
+                                if accepted && (previous || !handler.first_frame) {
                                     // 只计入接收统计，实际解码输出由 Surface 侧独立统计。
                                     video_callback(display, &mut handler.rgb, std::ptr::null_mut(), false);
                                     continue;

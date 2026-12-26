@@ -30,6 +30,10 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     @Volatile private var current: Session? = null
     private var closed = false
     private var originalRate: Float? = null
+    // Flutter 需要先用软件首帧建立坐标。只暂存该会话的连续帧，交接后立即清空。
+    private var preparingPeer: String? = null
+    private var preparingDisplay = -1
+    private val startup = ArrayDeque<Packet>()
 
     private class Packet(val codec: Int, val key: Boolean, var data: ByteArray)
     private class Session(
@@ -39,11 +43,20 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         val queue = ArrayDeque<Packet>()
         val inputs = ArrayDeque<Int>()
         var awaitingFirst = true
+        var reused = false
         @Volatile var failed = false
         var codec: MediaCodec? = null
         var codecType = 0
         var decoder = ""
         var lowLatency = false
+        var lowLatencyStatus = "未请求"
+        var lowLatencyAdvertised = false
+        var lowLatencyRequested = false
+        var vendorParameters = emptyList<String>()
+        var decoderHdr10 = false
+        var forceNormal = false
+        var initialPacket: Packet? = null
+        val submitted = AtomicInteger()
         var announced = false
         var frames = 0
         val consumed = AtomicInteger()
@@ -55,15 +68,28 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     init {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "prepare" -> {
+                    if (!closed && Build.VERSION.SDK_INT >= 23) {
+                        stop()
+                        synchronized(lock) { preparingPeer = call.argument<String>("peer") }
+                        FFI.setPrivateDeskDecoder(this)
+                    }
+                    result.success(null)
+                }
                 "start" -> {
                     val peer = call.argument<String>("peer")
                     val display = call.argument<Int>("display")
                     val width = call.argument<Int>("width")
                     val height = call.argument<Int>("height")
                     if (closed || Build.VERSION.SDK_INT < 23 || peer == null || display == null || width == null || height == null || width <= 0 || height <= 0) {
-                        result.success(false)
+                        result.success("failed")
                     } else {
-                        result.success(start(peer, display, width, height))
+                        val started = start(peer, display, width, height)
+                        result.success(when {
+                            !started -> "failed"
+                            current?.reused == true -> "reused"
+                            else -> "refresh"
+                        })
                     }
                 }
                 "stop" -> { stop(); result.success(true) }
@@ -75,7 +101,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     private fun start(peer: String, display: Int, width: Int, height: Int): Boolean {
         val old = current
         if (old != null && !old.failed && old.peer == peer && old.display == display && old.width == width && old.height == height) return true
-        stop()
+        if (old != null) stop()
         return try {
             val texture = engine.renderer.createSurfaceTexture()
             try {
@@ -83,7 +109,16 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                 val session = Session(peer, display, width, height, texture, Surface(texture.surfaceTexture()))
                 // Flutter 消费纹理与解码器提交输出是两个不同的计数点。
                 texture.setOnFrameConsumedListener { session.consumed.incrementAndGet() }
-                current = session
+                synchronized(lock) {
+                    if (peer == preparingPeer && display == preparingDisplay && startup.isNotEmpty()) {
+                        session.queue.addAll(startup)
+                        session.submitted.set(startup.size)
+                        session.reused = true
+                    }
+                    startup.clear()
+                    preparingPeer = null
+                    current = session
+                }
                 try {
                     FFI.setPrivateDeskDecoder(this)
                 } catch (e: Exception) {
@@ -91,6 +126,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                     session.surface.release()
                     throw e
                 }
+                if (session.reused) handler.post { pump(session) }
                 true
             } catch (e: Exception) {
                 texture.release()
@@ -98,15 +134,21 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             }
         } catch (e: Exception) {
             current = null
+            stop()
             Log.w("PrivateDeskDecoder", "创建视频纹理失败", e)
             false
         }
     }
 
     private fun stop() {
-        val session = current ?: return
-        current = null
+        val session = current
+        synchronized(lock) {
+            preparingPeer = null
+            startup.clear()
+            current = null
+        }
         FFI.setPrivateDeskDecoder(null)
+        if (session == null) return
         synchronized(lock) { session.queue.clear(); lock.notifyAll() }
         notifyVideo(session, -1, null)
         handler.post { release(session) }
@@ -123,7 +165,23 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     // Rust 接收线程只等待短暂背压；解码和释放均在专用线程执行。
     @Keep
     fun submit(peer: String, display: Int, codec: Int, key: Boolean, data: ByteArray): Boolean {
-        val session = current ?: return false
+        val session = current ?: synchronized(lock) {
+            current ?: run {
+                if (peer != preparingPeer || codec !in 264..265) return false
+                if (key) {
+                    startup.clear()
+                    preparingDisplay = display
+                }
+                if (display != preparingDisplay || (!key && startup.isEmpty())) return false
+                if (startup.size >= 8 || startup.sumOf { it.data.size.toLong() } + data.size > 8388608L) {
+                    startup.clear()
+                    preparingPeer = null
+                    return false
+                }
+                startup.addLast(Packet(codec, key, data))
+                return true
+            }
+        }
         if (session.peer != peer || session.display != display || session.failed) return false
         if (codec == 0) {
             fail(session, "软件解码")
@@ -140,6 +198,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                 return false
             }
             session.queue.addLast(Packet(codec, key, data))
+            session.submitted.incrementAndGet()
             if (session.queue.size == 1) handler.post { pump(session) }
         }
         return true
@@ -157,6 +216,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                         return
                     }
                     releaseCodec(session)
+                    session.initialPacket = Packet(packet.codec, packet.key, packet.data)
                     configure(session, packet.codec, stream)
                     packet.data = stream.frame
                 }
@@ -196,6 +256,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             }
             if (!render) return
             session.awaitingFirst = false
+            session.initialPacket = null
             session.frames++
             session.decodeTotalMs += (SystemClock.elapsedRealtimeNanos() / 1000 - info.presentationTimeUs).coerceAtLeast(0) / 1000.0
             val now = SystemClock.elapsedRealtime()
@@ -203,6 +264,8 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                 val elapsed = (now - session.statsAt).coerceAtLeast(1)
                 val fps = if (session.announced) (session.frames * 1000L / elapsed).toInt() else 0
                 val consumed = session.consumed.getAndSet(0)
+                val submitted = session.submitted.getAndSet(0)
+                val decoded = session.frames
                 val textureFps = if (session.announced) (consumed * 1000L / elapsed).toInt() else 0
                 val decodeMs = session.decodeTotalMs / session.frames
                 session.announced = true
@@ -211,14 +274,14 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                 session.statsAt = now
                 main.post {
                     if (current === session && !session.failed) {
-                        notifyVideo(session, session.texture.id(), null, fps, decodeMs, textureFps)
+                        notifyVideo(session, session.texture.id(), null, fps, decodeMs, textureFps, submitted, decoded, consumed, elapsed)
                     }
                 }
             }
         }
 
         override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) {
-            if (active(codec)) fail(session, "硬件解码器异常")
+            if (active(codec) && !retryNormal(session)) fail(session, "硬件解码器异常")
         }
 
         override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = Unit
@@ -242,7 +305,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             val supported = caps.videoCapabilities?.isSizeSupported(session.width, session.height) == true
             if (!supported) continue
             val lowLatency = Build.VERSION.SDK_INT >= 30 && caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
-            for (low in if (lowLatency) listOf(true, false) else listOf(false)) {
+            for (low in if (Build.VERSION.SDK_INT >= 30 && !session.forceNormal) listOf(true, false) else listOf(false)) {
                 var codec: MediaCodec? = null
                 try {
                     val format = MediaFormat.createVideoFormat(mime, session.width, session.height)
@@ -259,12 +322,29 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                     session.codec = codec
                     session.codecType = type
                     session.decoder = info.name
-                    session.lowLatency = low
+                    session.lowLatencyAdvertised = lowLatency
+                    session.lowLatencyRequested = low
+                    // 配置成功只表示请求被接受，驱动是否实际启用无法由此确认。
+                    session.lowLatency = false
+                    session.lowLatencyStatus = when {
+                        low && lowLatency -> "系统声明支持，已请求，实际状态未知"
+                        low -> "系统未声明支持，已试探请求，实际状态未知"
+                        session.forceNormal -> "低延迟启动失败，已回退普通硬件解码"
+                        Build.VERSION.SDK_INT < 30 -> "系统版本不支持标准低延迟请求"
+                        else -> "低延迟请求失败，已回退普通硬件解码"
+                    }
+                    session.vendorParameters = if (Build.VERSION.SDK_INT >= 31) {
+                        try { codec.supportedVendorParameters.toList() } catch (_: Exception) { emptyList() }
+                    } else emptyList()
+                    session.decoderHdr10 = type == 265 && caps.profileLevels.any {
+                        it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
+                            (Build.VERSION.SDK_INT >= 29 && it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
+                    }
                     session.awaitingFirst = true
                     // 启动成功但驱动未输出首帧时，静止桌面也能退回软件显示。
                     handler.postDelayed({
                         if (session.codec === codec && session.awaitingFirst) {
-                            fail(session, "硬件解码器未输出首帧")
+                            if (!retryNormal(session)) fail(session, "硬件解码器未输出首帧")
                         }
                     }, 1500)
                     return
@@ -275,6 +355,17 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             }
         }
         throw IllegalStateException("没有可用的硬件解码器")
+    }
+
+    // 首帧前的低延迟尝试失败时，用原始关键帧重新启动普通硬件解码。
+    private fun retryNormal(session: Session): Boolean {
+        val packet = session.initialPacket ?: return false
+        if (!session.awaitingFirst || !session.lowLatencyRequested || session.forceNormal) return false
+        session.forceNormal = true
+        releaseCodec(session)
+        synchronized(lock) { session.queue.addFirst(packet) }
+        pump(session)
+        return true
     }
 
     private fun fail(session: Session, reason: String) {
@@ -310,7 +401,8 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     }
 
     private fun notifyVideo(session: Session, textureId: Long, reason: String?, fps: Int = 0,
-                            decodeMs: Double = 0.0, textureFps: Int = 0) {
+                            decodeMs: Double = 0.0, textureFps: Int = 0, submitted: Int = 0,
+                            decoded: Int = 0, consumed: Int = 0, statsMs: Long = 0) {
         // 仅在实际输出超过 60 帧时向系统申请高刷新率，不改变分辨率和全局设置。
         val display = window.decorView.display
         if (textureId < 0) {
@@ -330,6 +422,15 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         }
         val event = mutableMapOf<String, Any>("peer" to session.peer, "display" to session.display,
             "textureId" to textureId, "decoder" to session.decoder, "lowLatency" to session.lowLatency,
+            "lowLatencyStatus" to session.lowLatencyStatus,
+            "lowLatencyAdvertised" to session.lowLatencyAdvertised,
+            "lowLatencyRequested" to session.lowLatencyRequested,
+            "vendorParameters" to session.vendorParameters,
+            "decoderHdr10" to session.decoderHdr10,
+            "displayHdr10" to (Build.VERSION.SDK_INT >= 24 && display?.hdrCapabilities?.supportedHdrTypes
+                ?.contains(android.view.Display.HdrCapabilities.HDR_TYPE_HDR10) == true),
+            "reused" to session.reused, "submittedFrames" to submitted, "decodedFrames" to decoded,
+            "textureFrames" to consumed, "statsMs" to statsMs,
             "fps" to fps, "decodeMs" to decodeMs, "textureFps" to textureFps,
             "refreshHz" to (display?.refreshRate?.toInt() ?: 0))
         if (reason != null) event["reason"] = reason

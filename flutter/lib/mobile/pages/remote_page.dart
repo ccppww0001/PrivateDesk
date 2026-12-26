@@ -242,7 +242,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       trySyncClipboard();
       _androidVideo.setActive(true);
-    } else {
+    } else if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
       _androidVideo.setActive(false);
     }
   }
@@ -1377,7 +1379,7 @@ class _AndroidVideo {
   static const _option = 'privatedesk-android-hardware-video';
   final String peer;
   final info = ValueNotifier<Map<String, dynamic>>({});
-  bool enabled = bind.mainGetLocalOption(key: _option) != 'N';
+  bool enabled = isAndroid && bind.mainGetLocalOption(key: _option) != 'N';
   bool _ready = false;
   bool _active = true;
   bool _disposed = false;
@@ -1440,11 +1442,18 @@ class _AndroidVideo {
           'peer': peer, 'display': display,
           'width': width, 'height': height,
         });
-        if (started == true && !_disposed && config == _configuration) {
-          await bind.sessionRefresh(sessionId: gFFI.sessionId, display: display);
+        if (!_disposed && config == _configuration) {
+          if (started == true) {
+            await bind.sessionRefresh(sessionId: gFFI.sessionId, display: display);
+          } else {
+            info.value = {'reason': '创建视频纹理失败'};
+          }
         }
       } catch (e) {
         debugPrint('Android video: $e');
+        if (!_disposed && config == _configuration) {
+          info.value = {'reason': '视频通道错误：$e'};
+        }
       }
     });
   }
@@ -1614,6 +1623,7 @@ void showOptions(
           onTap: () {
             if (i == cur) return;
             openMonitorInTheSameTab(i, gFFI, pi);
+            androidVideo._update();
             gFFI.dialogManager.dismissAll();
           },
           child: Ink(
@@ -1773,8 +1783,11 @@ void showOptions(
                 contentPadding: EdgeInsets.zero,
                 dense: true,
                 title: Text('解码器：${info['decoder']}'),
-                subtitle: Text('帧率：${info['fps']} 帧/秒  解码：${info['decodeMs']} 毫秒  '
-                    '低延迟：${info['lowLatency'] == true ? '开启' : '未开启'}'),
+                subtitle: Text(
+                    '视频输入 ${gFFI.qualityMonitorModel.data.fps ?? '—'} 帧/秒 · 硬解输出 ${info['fps']} 帧/秒\n'
+                    '纹理消费 ${info['textureFps']} 帧/秒 · 屏幕 ${info['refreshHz']} 赫兹\n'
+                    '解码 ${(info['decodeMs'] as num? ?? 0).toStringAsFixed(2)} 毫秒 · '
+                    '低延迟模式${info['lowLatency'] == true ? '已开启' : '未开启'}'),
               ),
           ]),
         ),

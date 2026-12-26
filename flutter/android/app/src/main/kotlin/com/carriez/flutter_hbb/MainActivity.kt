@@ -83,7 +83,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        privateDeskDecoder = PrivateDeskDecoder(flutterEngine)
+        privateDeskDecoder = PrivateDeskDecoder(flutterEngine, window)
         if (MainService.isReady) {
             Intent(activity, MainService::class.java).also {
                 bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)

@@ -43,11 +43,16 @@ jobs:
           version: 15.0.6
 
       - name: Install Flutter
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
-        with:
-          channel: stable
-          flutter-version: 3.24.5
-          architecture: x64
+        shell: pwsh
+        run: |
+          $release = (Invoke-RestMethod 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json').releases |
+            Where-Object { $_.version -eq '3.24.5' -and $_.channel -eq 'stable' } | Select-Object -First 1
+          $archive = "$env:RUNNER_TEMP\flutter.zip"
+          curl.exe -fL --retry 3 "https://storage.googleapis.com/flutter_infra_release/releases/$($release.archive)" -o $archive
+          if ((Get-FileHash $archive).Hash -ne $release.sha256) { throw 'Flutter 校验失败' }
+          7z x $archive "-o$env:RUNNER_TEMP" -y -bso0
+          "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
+          git config --global --add safe.directory "$env:RUNNER_TEMP\flutter"
 
       - name: Prepare Flutter engine
         shell: pwsh
@@ -57,7 +62,7 @@ jobs:
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile "$env:RUNNER_TEMP\windows-x64-release.zip"
           if ((Get-FileHash "$env:RUNNER_TEMP\windows-x64-release.zip" -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'Flutter 引擎校验失败' }
           Expand-Archive "$env:RUNNER_TEMP\windows-x64-release.zip" -DestinationPath "$env:RUNNER_TEMP\windows-x64-release"
-          Copy-Item "$env:RUNNER_TEMP\windows-x64-release\*" "C:\hostedtoolcache\windows\flutter\stable-3.24.5-x64\bin\cache\artifacts\engine\windows-x64-release\" -Force -Recurse
+          Copy-Item "$env:RUNNER_TEMP\windows-x64-release\*" "$env:RUNNER_TEMP\flutter\bin\cache\artifacts\engine\windows-x64-release\" -Force -Recurse
 
       - name: Patch Flutter
         shell: bash

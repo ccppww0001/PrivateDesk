@@ -42,7 +42,10 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     ) {
         val queue = ArrayDeque<Packet>()
         val inputs = ArrayDeque<Int>()
-        var awaitingFirst = true
+        @Volatile var awaitingFirst = true
+        @Volatile var waitingForKey = false
+        @Volatile var resyncs = 0
+        @Volatile var queueWaits = 0
         var reused = false
         @Volatile var failed = false
         var codec: MediaCodec? = null
@@ -162,7 +165,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         handler.post { worker.quitSafely() }
     }
 
-    // Rust 接收线程只等待短暂背压；解码和释放均在专用线程执行。
+    // Rust 视频线程与网络收包线程独立。临时满队列只等待输入缓冲区归还，保留压缩帧的依赖关系。
     @Keep
     fun submit(peer: String, display: Int, codec: Int, key: Boolean, data: ByteArray): Boolean {
         val session = current ?: synchronized(lock) {
@@ -189,14 +192,43 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         }
         if (codec != 264 && codec != 265) return false
         synchronized(lock) {
-            if (session.queue.size >= 8 && current === session && !session.failed) {
-                try { lock.wait(3) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            if (session.waitingForKey && !key) return true
+            if (session.queue.size >= 8) {
+                session.queueWaits++
+                val deadline = SystemClock.elapsedRealtime() + if (session.awaitingFirst) 500L else 150L
+                while (session.queue.size >= 8 && current === session && !session.failed) {
+                    val remaining = deadline - SystemClock.elapsedRealtime()
+                    if (remaining <= 0) break
+                    try {
+                        lock.wait(remaining)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return false
+                    }
+                }
             }
             if (current !== session || session.failed) return false
             if (session.queue.size >= 8) {
-                fail(session, "解码队列已满")
-                return false
+                if (session.waitingForKey) {
+                    fail(session, "重新同步后解码器仍无可用输入缓冲区")
+                    return false
+                }
+                // 交接超时后不再接收缺少参考帧的预测帧，继续显示上一张纹理，等待新的关键帧。
+                session.waitingForKey = true
+                val attempt = ++session.resyncs
+                main.post {
+                    if (current === session && !session.failed && session.waitingForKey && session.resyncs == attempt) {
+                        channel.invokeMethod("requestKeyFrame", mapOf("peer" to peer, "display" to display))
+                    }
+                }
+                main.postDelayed({
+                    if (current === session && session.resyncs == attempt && session.waitingForKey) {
+                        fail(session, "硬解重新同步等待关键帧超时")
+                    }
+                }, 3000)
+                return true
             }
+            session.waitingForKey = false
             session.queue.addLast(Packet(codec, key, data))
             session.submitted.incrementAndGet()
             if (session.queue.size == 1) handler.post { pump(session) }
@@ -430,6 +462,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             "displayHdr10" to (Build.VERSION.SDK_INT >= 24 && display?.hdrCapabilities?.supportedHdrTypes
                 ?.contains(android.view.Display.HdrCapabilities.HDR_TYPE_HDR10) == true),
             "reused" to session.reused, "submittedFrames" to submitted, "decodedFrames" to decoded,
+            "queueWaits" to session.queueWaits, "resyncs" to session.resyncs,
             "textureFrames" to consumed, "statsMs" to statsMs,
             "fps" to fps, "decodeMs" to decodeMs, "textureFps" to textureFps,
             "refreshHz" to (display?.refreshRate?.toInt() ?: 0))

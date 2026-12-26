@@ -1473,10 +1473,15 @@ class _AndroidVideo {
   }
 
   Future<void> _onEvent(MethodCall call) async {
-    if (call.method != 'onVideo' || _disposed || call.arguments is! Map) return;
+    if (_disposed || call.arguments is! Map) return;
     final event = Map<String, dynamic>.from(call.arguments as Map);
     if (event['peer'] != peer || event['display'] != gFFI.ffiModel.pi.currentDisplay ||
         _configuration == null) return;
+    if (call.method == 'requestKeyFrame') {
+      await bind.sessionRefresh(sessionId: gFFI.sessionId, display: event['display'] as int);
+      return;
+    }
+    if (call.method != 'onVideo') return;
     final oldTexture = info.value['textureId'] as int? ?? -1;
     final texture = event['textureId'] as int? ?? -1;
     info.value = event;
@@ -1806,6 +1811,7 @@ void showOptions(
                     '解码输入 ${_rate(info, 'submittedFrames')} · 硬解输出 ${info['fps']} · 纹理取用 ${info['textureFps']} 帧/秒\n'
                     '屏幕 ${info['refreshHz']} 赫兹 · 平均解码 ${(info['decodeMs'] as num? ?? 0).toStringAsFixed(2)} 毫秒\n'
                     '低延迟：${info['lowLatencyStatus']}\n'
+                    '队列等待 ${info['queueWaits']} 次 · 重新同步 ${info['resyncs']} 次\n'
                     '首帧：${info['reused'] == true ? '已复用' : '重新请求'}\n'
                     'HDR10 能力：屏幕${info['displayHdr10'] == true ? '支持' : '未声明'}，解码器${info['decoderHdr10'] == true ? '支持' : '未声明'}\n'
                     '当前传输：标准动态范围'),

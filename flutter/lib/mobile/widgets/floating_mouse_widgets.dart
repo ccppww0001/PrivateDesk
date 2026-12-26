@@ -851,7 +851,8 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
         child: CustomPaint(
           size: Size(_joystickRadius * 2, _joystickRadius * 2),
           painter: _JoystickPainter(
-              _offset, _joystickRadius, _thumbRadius, _isPressed),
+              _offset, _joystickRadius, _thumbRadius,
+              _isPressed ? MyTheme.visibleAccent(context, _kTapDownColor) : _kDefaultBorderColor),
         ),
       ),
     );
@@ -879,16 +880,15 @@ class _JoystickPainter extends CustomPainter {
   final Offset _offset;
   final double _joystickRadius;
   final double _thumbRadius;
-  final bool _isPressed;
+  final Color borderColor;
 
   _JoystickPainter(
-      this._offset, this._joystickRadius, this._thumbRadius, this._isPressed);
+      this._offset, this._joystickRadius, this._thumbRadius, this.borderColor);
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final joystickColor = _kDefaultColor;
-    final borderColor = _isPressed ? MyTheme.visibleAccent(context, _kTapDownColor) : _kDefaultBorderColor;
     final thumbColor = _kWidgetHighlightColor;
 
     final joystickPaint = Paint()
@@ -916,6 +916,6 @@ class _JoystickPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _JoystickPainter oldDelegate) {
     return oldDelegate._offset != _offset ||
-        oldDelegate._isPressed != _isPressed;
+        oldDelegate.borderColor != borderColor;
   }
 }

@@ -568,7 +568,10 @@ class MyTheme {
     ),
     switchTheme: switchTheme(),
     radioTheme: radioTheme(),
-    checkboxTheme: checkboxTheme,
+    checkboxTheme: isAndroid
+        ? checkboxTheme.copyWith(
+            checkColor: const MaterialStatePropertyAll(Colors.black))
+        : checkboxTheme,
     listTileTheme: listTileTheme,
     menuBarTheme: MenuBarThemeData(
         style: MenuStyle(

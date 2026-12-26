@@ -110,8 +110,18 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             try {
                 texture.surfaceTexture().setDefaultBufferSize(width, height)
                 val session = Session(peer, display, width, height, texture, Surface(texture.surfaceTexture()))
-                // Flutter 消费纹理与解码器提交输出是两个不同的计数点。
-                texture.setOnFrameConsumedListener { session.consumed.incrementAndGet() }
+                // 菜单动画也会重绘同一张纹理，只统计新视频缓冲区的时间戳。
+                val surfaceTexture = texture.surfaceTexture()
+                var lastTimestamp = 0L
+                texture.setOnFrameConsumedListener {
+                    if (current === session && !session.failed) {
+                        val timestamp = surfaceTexture.timestamp
+                        if (timestamp != 0L && timestamp != lastTimestamp) {
+                            lastTimestamp = timestamp
+                            session.consumed.incrementAndGet()
+                        }
+                    }
+                }
                 synchronized(lock) {
                     if (peer == preparingPeer && display == preparingDisplay && startup.isNotEmpty()) {
                         session.queue.addAll(startup)

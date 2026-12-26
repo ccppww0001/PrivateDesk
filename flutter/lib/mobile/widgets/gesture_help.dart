@@ -100,7 +100,7 @@ class _GestureHelpState extends State<GestureHelp> {
                         initialLabelIndex: _selectedIndex,
                         activeFgColor: Colors.white,
                         inactiveFgColor: Colors.white60,
-                        activeBgColor: [MyTheme.accent],
+                        activeBgColor: [MyTheme.isAndroidDark(context) ? Colors.black : MyTheme.accent],
                         inactiveBgColor: Theme.of(context).hintColor,
                         totalSwitches: 2,
                         minWidth: 150,
@@ -400,7 +400,7 @@ class GestureInfo extends StatelessWidget {
             Icon(
               icon,
               size: iconSize,
-              color: iconColor,
+              color: MyTheme.visibleAccent(context, iconColor),
             ),
             SizedBox(height: 6),
             Text(fromText,

@@ -261,6 +261,12 @@ class MyTheme {
   static const Color button = Color(0xFF2C8CFF);
   static const Color hoverBorder = Color(0xFF999999);
 
+  static bool isAndroidDark(BuildContext context) =>
+      isAndroid && Theme.of(context).brightness == Brightness.dark;
+
+  static Color visibleAccent(BuildContext context, Color original) =>
+      isAndroidDark(context) ? Colors.white : original;
+
   // ListTile
   static const ListTileThemeData listTileTheme = ListTileThemeData(
     shape: RoundedRectangleBorder(
@@ -472,10 +478,11 @@ class MyTheme {
     useMaterial3: false,
     brightness: Brightness.dark,
     hoverColor: Color.fromARGB(255, 45, 46, 53),
-    scaffoldBackgroundColor: Color(0xFF18191E),
-    dialogBackgroundColor: Color(0xFF18191E),
+    scaffoldBackgroundColor: isAndroid ? Colors.black : Color(0xFF18191E),
+    dialogBackgroundColor: isAndroid ? Colors.black : Color(0xFF18191E),
     appBarTheme: AppBarTheme(
       shadowColor: Colors.transparent,
+      backgroundColor: isAndroid ? Colors.black : null,
     ),
     dialogTheme: DialogTheme(
       elevation: 15,
@@ -498,7 +505,7 @@ class MyTheme {
             ),
           )
         : null,
-    textTheme: const TextTheme(
+    textTheme: TextTheme(
       titleLarge: TextStyle(fontSize: 19),
       titleSmall: TextStyle(fontSize: 14),
       bodySmall: TextStyle(fontSize: 12, height: 1.25),
@@ -506,10 +513,10 @@ class MyTheme {
       labelLarge: TextStyle(
         fontSize: 16.0,
         fontWeight: FontWeight.bold,
-        color: accent80,
+        color: isAndroid ? Colors.white : accent80,
       ),
     ),
-    cardColor: Color(0xFF24252B),
+    cardColor: isAndroid ? Colors.black : Color(0xFF24252B),
     visualDensity: VisualDensity.adaptivePlatformDensity,
     tabBarTheme: const TabBarTheme(
       labelColor: Colors.white70,
@@ -529,10 +536,17 @@ class MyTheme {
               ),
             ),
           )
-        : mobileTextButtonTheme,
+        : isAndroid
+            ? TextButtonThemeData(
+                style: mobileTextButtonTheme.style?.copyWith(
+                  foregroundColor: MaterialStateProperty.all(Colors.white),
+                ),
+              )
+            : mobileTextButtonTheme,
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: MyTheme.accent,
+        backgroundColor: isAndroid ? Colors.black : MyTheme.accent,
+        side: isAndroid ? BorderSide(color: Colors.white54) : null,
         foregroundColor: Colors.white,
         disabledForegroundColor: Colors.white70,
         disabledBackgroundColor: Colors.white10,
@@ -543,7 +557,7 @@ class MyTheme {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        backgroundColor: Color(0xFF24252B),
+        backgroundColor: isAndroid ? Colors.black : Color(0xFF24252B),
         side: BorderSide(color: Colors.white12, width: 0.5),
         disabledForegroundColor: Colors.white70,
         foregroundColor: Colors.white70,
@@ -560,11 +574,13 @@ class MyTheme {
         style: MenuStyle(
             backgroundColor: MaterialStatePropertyAll(Color(0xFF121212)))),
     colorScheme: ColorScheme.dark(
-      primary: Colors.blue,
-      secondary: accent,
-      background: Color(0xFF24252B),
+      primary: isAndroid ? Colors.white : Colors.blue,
+      secondary: isAndroid ? Colors.white : accent,
+      surface: isAndroid ? Colors.black : Color(0xFF121212),
+      background: isAndroid ? Colors.black : Color(0xFF24252B),
     ),
     popupMenuTheme: PopupMenuThemeData(
+        color: isAndroid ? Colors.black : null,
         shape: RoundedRectangleBorder(
       side: BorderSide(color: Colors.white24),
       borderRadius: BorderRadius.all(Radius.circular(8.0)),
@@ -702,8 +718,12 @@ String formatDurationToTime(Duration duration) {
 closeConnection({String? id}) {
   if (isAndroid || isIOS) {
     () async {
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-          overlays: SystemUiOverlay.values);
+      if (isAndroid) {
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      } else {
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+            overlays: SystemUiOverlay.values);
+      }
       gFFI.chatModel.hideChatOverlay();
       Navigator.popUntil(globalKey.currentContext!, ModalRoute.withName("/"));
       stateGlobal.isInMainPage = true;
@@ -928,8 +948,8 @@ class OverlayDialogManager {
                                   style: flatButtonStyle,
                                   onPressed: cancel,
                                   child: Text(translate('Cancel'),
-                                      style: const TextStyle(
-                                          color: MyTheme.accent)))))
+                                      style: TextStyle(
+                                          color: MyTheme.visibleAccent(context, MyTheme.accent))))))
                 ])),
         onCancel: showCancel ? cancel : null,
       );
@@ -3321,7 +3341,7 @@ Widget buildErrorBanner(BuildContext context,
                     },
                     child: Text(
                       translate("Retry"),
-                      style: TextStyle(color: MyTheme.accent),
+                      style: TextStyle(color: MyTheme.visibleAccent(context, MyTheme.accent)),
                     )).marginSymmetric(horizontal: 5),
               FittedBox(
                 child: InkWell(

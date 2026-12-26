@@ -49,7 +49,7 @@ class ChatPage extends StatelessWidget implements PageShape {
                           key.isOut
                               ? Icons.call_made_rounded
                               : Icons.call_received_rounded,
-                          color: MyTheme.accent)
+                          color: MyTheme.visibleAccent(context, MyTheme.accent))
                       .marginOnly(right: 6),
                   Text("${user.firstName}   ${user.id}"),
                   if (connected)
@@ -126,7 +126,7 @@ class ChatPage extends StatelessWidget implements PageShape {
                       sendButtonBuilder: (send) => defaultSendButton(
                         padding:
                             EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                        color: MyTheme.accent,
+                        color: MyTheme.visibleAccent(context, MyTheme.accent),
                         icon: Icons.send_rounded,
                       )(chatModel.isConnManager
                           ? () => chatModel.checkSend(send)
@@ -159,9 +159,20 @@ class ChatPage extends StatelessWidget implements PageShape {
                       messageDecorationBuilder:
                           (message, previousMessage, nextMessage) {
                         final isOwnMessage = message.user.id.isBlank!;
+                        if (MyTheme.isAndroidDark(context)) {
+                          return BoxDecoration(
+                            color: Colors.black,
+                            border: Border.all(color: Colors.white38),
+                            borderRadius: BorderRadius.only(
+                              topLeft: Radius.circular(8),
+                              topRight: Radius.circular(8),
+                              bottomRight: Radius.circular(isOwnMessage ? 2 : 8),
+                              bottomLeft: Radius.circular(isOwnMessage ? 8 : 2),
+                            ),
+                          );
+                        }
                         return defaultMessageDecoration(
-                          color:
-                              isOwnMessage ? MyTheme.accent : Colors.blueGrey,
+                          color: isOwnMessage ? MyTheme.accent : Colors.blueGrey,
                           borderTopLeft: 8,
                           borderTopRight: 8,
                           borderBottomRight: isOwnMessage ? 2 : 8,

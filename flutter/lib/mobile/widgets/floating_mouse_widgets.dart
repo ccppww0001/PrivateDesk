@@ -198,7 +198,7 @@ class _FloatingWheelState extends State<FloatingWheel> {
         decoration: BoxDecoration(
           color: _kDefaultColor,
           border: Border.all(
-              color: flagGetter() ? _kTapDownColor : _kDefaultBorderColor,
+              color: flagGetter() ? MyTheme.visibleAccent(context, _kTapDownColor) : _kDefaultBorderColor,
               width: 1),
           borderRadius: borderRadius,
         ),
@@ -275,7 +275,7 @@ class _FloatingWheelState extends State<FloatingWheel> {
                 border: Border.symmetric(
                     vertical: BorderSide(
                         color:
-                            _isMidDown ? _kTapDownColor : _kDefaultBorderColor,
+                            _isMidDown ? MyTheme.visibleAccent(context, _kTapDownColor) : _kDefaultBorderColor,
                         width: _kBorderWidth)),
               ),
               child: Center(
@@ -654,7 +654,7 @@ class _FloatingLeftRightButtonState extends State<FloatingLeftRightButton> {
           decoration: BoxDecoration(
             color: _kDefaultColor,
             border: Border.all(
-                color: _isDown ? _kTapDownColor : _kDefaultBorderColor,
+                color: _isDown ? MyTheme.visibleAccent(context, _kTapDownColor) : _kDefaultBorderColor,
                 width: _kBorderWidth),
             borderRadius: _isLeft
                 ? BorderRadius.horizontal(
@@ -888,7 +888,7 @@ class _JoystickPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final joystickColor = _kDefaultColor;
-    final borderColor = _isPressed ? _kTapDownColor : _kDefaultBorderColor;
+    final borderColor = _isPressed ? MyTheme.visibleAccent(context, _kTapDownColor) : _kDefaultBorderColor;
     final thumbColor = _kWidgetHighlightColor;
 
     final joystickPaint = Paint()

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
+import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/shortcut_constants.dart';
+import 'package:flutter_hbb/mobile/widgets/android_quality_monitor.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_direct_touch.dart';
 import 'package:flutter_hbb/mobile/widgets/edge_toolbar_button.dart';
@@ -105,6 +107,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final _uniqueKey = UniqueKey();
   final _directTouchKey = GlobalKey<AndroidDirectTouchState>();
   Timer? _iosKeyboardWorkaroundTimer;
+  Timer? _restoreImmersive;
+
+  void _enterFullscreen() {
+    if (!mounted) return;
+    if (isAndroid) {
+      gFFI.invokeMethod('set_remote_immersive', true);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+    }
+  }
 
   final _blockableOverlayState = BlockableOverlayState();
 
@@ -142,7 +154,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       forceRelay: widget.forceRelay,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      if (!mounted) return;
+      _enterFullscreen();
       gFFI.dialogManager
           .showLoading(translate('Connecting...'), onCancel: closeConnection);
     });
@@ -198,6 +211,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   @override
   Future<void> dispose() async {
+    _restoreImmersive?.cancel();
+    if (isAndroid) gFFI.invokeMethod('set_remote_immersive', false);
     _androidVideo.dispose();
     _directTouchKey.currentState?.cancel();
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
@@ -226,8 +241,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _timer?.cancel();
     _iosKeyboardWorkaroundTimer?.cancel();
     gFFI.dialogManager.dismissAll();
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-        overlays: SystemUiOverlay.values);
+    if (!isAndroid) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+          overlays: SystemUiOverlay.values);
+    }
     WakelockManager.disable(_uniqueKey);
     await keyboardSubscription.cancel();
     removeSharedStates(widget.id);
@@ -242,6 +259,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       trySyncClipboard();
       _androidVideo.setActive(true);
+      if (isAndroid && !keyboardVisibilityController.isVisible) _enterFullscreen();
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -303,8 +321,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       );
 
   void onSoftKeyboardChanged(bool visible) {
+    if (!mounted) return;
+    _restoreImmersive?.cancel();
     if (!visible) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      _enterFullscreen();
+      // 安卓收起输入法后的一秒内可能拒绝隐藏系统栏。
+      if (isAndroid) {
+        _restoreImmersive = Timer(const Duration(milliseconds: 1100), _enterFullscreen);
+      }
       // [pi.version.isNotEmpty] -> check ready or not, avoid login without soft-keyboard
       if (gFFI.chatModel.chatWindowOverlayEntry == null &&
           gFFI.ffiModel.pi.version.isNotEmpty) {
@@ -534,7 +558,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                         : Icons.expand_less,
                     color: Colors.white,
                   ),
-                  backgroundColor: MyTheme.accent,
+                  backgroundColor: MyTheme.isAndroidDark(context) ? Colors.black : MyTheme.accent,
                   onPressed: () {
                     setState(() {
                       if (keyboardIsVisible) {
@@ -554,14 +578,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 children: [
                   gFFI.ffiModel.pi.isSet.isTrue &&
                           gFFI.ffiModel.waitForFirstImage.isTrue
-                      ? emptyOverlay(MyTheme.canvasColor)
+                      ? emptyOverlay(isAndroid ? Colors.black : MyTheme.canvasColor)
                       : () {
                           gFFI.ffiModel.tryShowAndroidActionsOverlay();
                           return Offstage();
                         }(),
                   _bottomWidget(),
                   gFFI.ffiModel.pi.isSet.isFalse
-                      ? emptyOverlay(MyTheme.canvasColor)
+                      ? emptyOverlay(isAndroid ? Colors.black : MyTheme.canvasColor)
                       : Offstage(),
                 ],
               )),
@@ -574,6 +598,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                     child: isWebDesktop
                         ? getBodyForDesktopWithListener()
                         : SafeArea(
+                            top: !isAndroid,
+                            bottom: !isAndroid,
+                            left: !isAndroid,
+                            right: !isAndroid,
                             child:
                                 OrientationBuilder(builder: (ctx, orientation) {
                               if (_currentOrientation != orientation) {
@@ -596,7 +624,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                     directTouch: directTouch,
                                     mouseGestures: mouseGestures);
                                 return Container(
-                                  color: MyTheme.canvasColor,
+                                  color: isAndroid ? Colors.black : MyTheme.canvasColor,
                                   child: withKeyHelpTools(physical
                                       ? body
                                       : RawTouchGestureDetectorRegion(
@@ -770,25 +798,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         ],
       );
     if (!isAndroid) return BottomAppBar(elevation: 10, color: color, child: controls);
-    // 横屏或软键盘缩小可用空间时，仍能滚动到末尾的收起按钮。
-    return Material(
-      color: color,
-      child: SafeArea(
-        top: _rightBar,
-        left: !_rightBar,
-        child: LayoutBuilder(builder: (_, bounds) {
-          return SingleChildScrollView(
-            scrollDirection: axis,
-            child: ConstrainedBox(
-              constraints: _rightBar
-                  ? BoxConstraints(minHeight: bounds.maxHeight)
-                  : BoxConstraints(minWidth: bounds.maxWidth),
-              child: controls,
-            ),
-          );
-        }),
-      ),
-    );
+    return AndroidSessionToolbar(right: _rightBar, color: color, child: controls);
   }
 
   bool get showCursorPaint =>
@@ -867,7 +877,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Widget getBodyForMobile(
       {bool directTouch = false, bool mouseGestures = false}) {
     return Container(
-        color: MyTheme.canvasColor,
+        color: isAndroid ? Colors.black : MyTheme.canvasColor,
         child: Stack(children: () {
           final image = ImagePaint(ffiModel: gFFI.ffiModel, video: _androidVideo);
           final paints = [
@@ -878,7 +888,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             Positioned(
               top: 10,
               right: 10,
-              child: QualityMonitor(gFFI.qualityMonitorModel),
+              child: isAndroid
+                  ? SafeArea(
+                      left: false,
+                      bottom: false,
+                      child: AndroidQualityMonitor(
+                        model: gFFI.qualityMonitorModel,
+                        video: _androidVideo.info,
+                      ),
+                    )
+                  : QualityMonitor(gFFI.qualityMonitorModel),
             ),
             SizedBox(
               width: 0,
@@ -1066,7 +1085,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       return;
     }
     final menus = [
-      makeTextMenu('Text chat', Icon(Icons.message, color: MyTheme.accent),
+      makeTextMenu('Text chat', Icon(Icons.message, color: MyTheme.visibleAccent(context, MyTheme.accent)),
           () => onPressedTextChat(widget.id)),
       isInVoice
           ? makeTextMenu(
@@ -1082,7 +1101,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               'Voice call',
               SvgPicture.asset(
                 'assets/call_wait.svg',
-                colorFilter: ColorFilter.mode(MyTheme.accent, BlendMode.srcIn),
+                colorFilter: ColorFilter.mode(MyTheme.visibleAccent(context, MyTheme.accent), BlendMode.srcIn),
               ),
               onPressVoiceCall),
     ];
@@ -1183,7 +1202,12 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(5.0),
           ),
-          backgroundColor: active == true ? MyTheme.accent80 : null,
+          backgroundColor: active == true
+              ? (MyTheme.isAndroidDark(context) ? Colors.black : MyTheme.accent80)
+              : null,
+          side: active == true && MyTheme.isAndroidDark(context)
+              ? const BorderSide(color: Colors.white70)
+              : null,
         ),
         child: icon != null
             ? Icon(icon, size: 14, color: Colors.white)
@@ -1613,11 +1637,6 @@ class CursorPaint extends StatelessWidget {
   }
 }
 
-int _rate(Map<String, dynamic> info, String key) {
-  final ms = info['statsMs'] as int? ?? 0;
-  return ms >= 1000 ? (info[key] as int? ?? 0) * 1000 ~/ ms : 0;
-}
-
 void showOptions(
     BuildContext context, String id, OverlayDialogManager dialogManager,
     _AndroidVideo androidVideo) async {
@@ -1640,8 +1659,9 @@ void showOptions(
     // We can't use `Theme.of(context).primaryColor` here, the color is:
     // - light theme: 0xff2196f3 (Colors.blue)
     // - dark theme: 0xff212121 (the canvas color?)
-    final numBgSelected =
-        Theme.of(context).colorScheme.primary.withOpacity(0.6);
+    final numBgSelected = MyTheme.isAndroidDark(context)
+        ? Colors.black
+        : Theme.of(context).colorScheme.primary.withOpacity(0.6);
     for (var i = 0; i < pi.displays.length; ++i) {
       children.add(InkWell(
           onTap: () {
@@ -1802,25 +1822,15 @@ void showOptions(
                 dense: true,
                 title: Text(info['reason'] == null ? '当前使用软件解码' : '已切换软件解码：${info['reason']}'),
               ),
-            if ((info['textureId'] as int? ?? -1) >= 0)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text('解码器：${info['decoder']}'),
-                subtitle: Text(
-                    '解码输入 ${_rate(info, 'submittedFrames')} · 硬解输出 ${info['fps']} · 纹理取用 ${info['textureFps']} 帧/秒\n'
-                    '屏幕 ${info['refreshHz']} 赫兹 · 平均解码 ${(info['decodeMs'] as num? ?? 0).toStringAsFixed(2)} 毫秒\n'
-                    '低延迟：${info['lowLatencyStatus']}\n'
-                    '队列等待 ${info['queueWaits']} 次 · 重新同步 ${info['resyncs']} 次\n'
-                    '首帧：${info['reused'] == true ? '已复用' : '重新请求'}\n'
-                    'HDR10 能力：屏幕${info['displayHdr10'] == true ? '支持' : '未声明'}，解码器${info['decoderHdr10'] == true ? '支持' : '未声明'}\n'
-                    '当前传输：标准动态范围'),
-              ),
           ]),
         ),
       ...cursorTogglesList,
       if (cursorToggles.isNotEmpty) const Divider(color: MyTheme.border),
-      ...displayTogglesList,
+      for (final item in displayTogglesList.asMap().entries) ...[
+        item.value,
+        if (isAndroid && displayToggles[item.key].actionId == kShortcutActionToggleQualityMonitor)
+          const AndroidQualityMonitorSettings(),
+      ],
     ];
 
     Widget privacyModeWidget = Offstage();

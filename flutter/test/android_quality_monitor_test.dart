@@ -1,0 +1,94 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_hbb/mobile/widgets/android_quality_monitor.dart';
+import 'package:flutter_hbb/mobile/widgets/edge_toolbar_button.dart';
+import 'package:flutter_hbb/models/model.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('硬件数据按所选字段显示，软件回退保留基础数据', () {
+    final data = QualityMonitorData()
+      ..fps = '30'
+      ..delay = '18';
+    final selected = androidQualityParseFields('');
+    final hardware = androidQualityLines(data, {
+      'textureId': 1,
+      'submittedFrames': 60,
+      'statsMs': 2000,
+      'fps': 29,
+      'textureFps': 28,
+      'decodeMs': 2.5,
+    }, selected);
+    expect(hardware, containsAll(['输入 30 帧/秒', '输出 29 帧/秒',
+      '纹理 28 帧/秒', '延迟 18 毫秒', '解码 2.50 毫秒']));
+    final software = androidQualityLines(data, {}, selected);
+    expect(software, containsAll(['帧率 30', '延迟 18 毫秒']));
+    expect(software.any((line) => line.startsWith('输出')), isFalse);
+  });
+
+  test('保存的显示项会过滤未选择的字段', () {
+    final data = QualityMonitorData()..speed = '1 MB/s';
+    expect(androidQualityLines(data, {}, androidQualityParseFields('speed')),
+        ['速度 1 MB/s']);
+    expect(androidQualityLines(data, {}, androidQualityParseFields('delay')),
+        ['延迟 - 毫秒']);
+    expect(androidQualityLines(data, {}, androidQualityParseFields('output')),
+        ['软件解码']);
+  });
+
+  testWidgets('浮层在窄屏显示且触摸穿透', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Center(
+        child: SizedBox(
+          width: 180,
+          child: Stack(children: [
+            Positioned.fill(child: GestureDetector(onTap: () => taps++)),
+            const AndroidQualityMonitorContent(lines: [
+              '输入 30 帧/秒', '输出 29 帧/秒', '延迟 18 毫秒',
+            ]),
+          ]),
+        ),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+    await tester.tapAt(tester.getCenter(find.text('延迟 18 毫秒')));
+    expect(taps, 1);
+  });
+
+  testWidgets('展开工具栏时等待中的按钮不会把背景撑满画布', (tester) async {
+    for (final right in [false, true]) {
+      final expanded = ValueNotifier(false);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: expanded,
+            builder: (context, open, _) => Align(
+              alignment: Alignment.bottomRight,
+              child: open
+                  ? AndroidSessionToolbar(
+                      right: right,
+                      color: Colors.blue,
+                      child: Flex(
+                        direction: right ? Axis.vertical : Axis.horizontal,
+                        children: [Container(), const Icon(Icons.close)],
+                      ),
+                    )
+                  : EdgeToolbarButton(
+                      initialEdge: Alignment.bottomRight,
+                      onDock: (_) {},
+                      onPressed: () => expanded.value = true,
+                    ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.byIcon(Icons.expand_less));
+      await tester.pump();
+      final size = tester.getSize(find.byType(AndroidSessionToolbar));
+      expect(right ? size.width : size.height, kMinInteractiveDimension);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expanded.dispose();
+    }
+  });
+}

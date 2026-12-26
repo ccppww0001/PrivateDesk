@@ -322,9 +322,10 @@ class _FloatingMouseState extends State<FloatingMouse> {
       final mediaData = MediaQueryData.fromView(
           WidgetsBinding.instance.platformDispatcher.views.first);
       final position = renderBox.localToGlobal(Offset.zero);
+      final padding = _canvasModel.canvasPadding(mediaData);
       return Offset(
-        position.dx - mediaData.padding.left,
-        position.dy - mediaData.padding.top - _canvasModel.getAdjustY(),
+        position.dx - padding.left,
+        position.dy - padding.top - _canvasModel.getAdjustY(),
       );
     } else {
       return _position;
@@ -638,6 +639,7 @@ class _FloatingMouseState extends State<FloatingMouse> {
                       _scrollCenter! - customPaintTopLeft;
                   return CustomPaint(
                     painter: DottedCirclePainter(
+                      pointerColor: MyTheme.visibleAccent(context, Colors.blue),
                       center: localCenter,
                       pointerAngle: _snappedPointerAngle,
                       scale: _mouseScale,
@@ -925,7 +927,7 @@ class _MouseBodyState extends State<MouseBody> {
                               child: Container(
                                 decoration: BoxDecoration(
                                   color: _leftDown
-                                      ? _kTapDownColor
+                                      ? MyTheme.visibleAccent(context, _kTapDownColor)
                                       : _kDefaultColor,
                                   borderRadius: BorderRadius.only(
                                       topLeft: Radius.circular(22 * s)),
@@ -973,7 +975,7 @@ class _MouseBodyState extends State<MouseBody> {
                               child: Container(
                                 decoration: BoxDecoration(
                                   color: _rightDown
-                                      ? _kTapDownColor
+                                      ? MyTheme.visibleAccent(context, _kTapDownColor)
                                       : _kDefaultColor,
                                   borderRadius: BorderRadius.only(
                                       topRight: Radius.circular(22 * s)),
@@ -1052,7 +1054,7 @@ class _MouseBodyState extends State<MouseBody> {
                   behavior: HitTestBehavior.opaque,
                   child: CustomPaint(
                     painter: DragAreaTopIndentPainter(
-                        color: _dragDown ? _kTapDownColor : _kDefaultColor,
+                        color: _dragDown ? MyTheme.visibleAccent(context, _kTapDownColor) : _kDefaultColor,
                         scale: widget.scale),
                     child: Container(
                       width: 80 * s,
@@ -1081,8 +1083,11 @@ class DottedCirclePainter extends CustomPainter {
   final double scale;
   final Offset? scrollWheelCenter;
 
+  final Color pointerColor;
+
   DottedCirclePainter(
-      {required this.center,
+      {this.pointerColor = Colors.blue,
+      required this.center,
       required this.pointerAngle,
       required this.scale,
       this.scrollWheelCenter});
@@ -1094,7 +1099,7 @@ class DottedCirclePainter extends CustomPainter {
       ..color = Colors.grey.shade400
       ..style = PaintingStyle.fill;
     final pointerPaint = Paint()
-      ..color = Colors.blue
+      ..color = pointerColor
       ..style = PaintingStyle.fill;
 
     const dotRadius = 2.5;
@@ -1113,7 +1118,8 @@ class DottedCirclePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant DottedCirclePainter oldDelegate) {
-    return oldDelegate.pointerAngle != pointerAngle ||
+    return oldDelegate.pointerColor != pointerColor ||
+        oldDelegate.pointerAngle != pointerAngle ||
         oldDelegate.center != center ||
         oldDelegate.scrollWheelCenter != scrollWheelCenter;
   }

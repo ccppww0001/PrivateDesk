@@ -2353,6 +2353,12 @@ class CanvasModel with ChangeNotifier {
   static double get bottomToEdge =>
       isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.bottom : 0;
 
+  // 安卓远程桌面从窗口原点绘制，鼠标与画布必须共用同一组边距。
+  EdgeInsets canvasPadding(MediaQueryData media) =>
+      isAndroid && parent.target?.connType == ConnType.defaultConn
+          ? EdgeInsets.zero
+          : media.padding;
+
   Size getSize() {
     final mediaData = MediaQueryData.fromView(ui.window);
     final size = mediaData.size;
@@ -2361,7 +2367,8 @@ class CanvasModel with ChangeNotifier {
     double h = size.height - topToEdge - bottomToEdge;
     if (isMobile) {
       // Account for horizontal safe area insets on both orientations.
-      w = w - mediaData.padding.left - mediaData.padding.right;
+      final padding = canvasPadding(mediaData);
+      w = w - padding.left - padding.right;
       // Vertically, subtract the bottom keyboard inset (viewInsets.bottom) and any
       // bottom overlay (e.g. key-help tools) so the canvas is not covered.
       h = h -
@@ -2384,7 +2391,7 @@ class CanvasModel with ChangeNotifier {
         //   https://github.com/user-attachments/assets/12a98817-3b4e-43aa-be0f-4b03cf364b7e
         // h = h - top (current): works fine
         //   https://github.com/user-attachments/assets/95f047f2-7f47-4a36-8113-5023989a0c81
-        h = h - mediaData.padding.top;
+        h = h - padding.top;
       }
     }
     return Size(w < 0 ? 0 : w, h < 0 ? 0 : h);
@@ -2394,7 +2401,7 @@ class CanvasModel with ChangeNotifier {
   double getAdjustY() {
     final bottom =
         parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ?? 0;
-    return max(bottom - MediaQueryData.fromView(ui.window).padding.top, 0);
+    return max(bottom - canvasPadding(MediaQueryData.fromView(ui.window)).top, 0);
   }
 
   updateSize() => _size = getSize();

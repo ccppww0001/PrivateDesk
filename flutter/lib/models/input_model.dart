@@ -1944,10 +1944,12 @@ class InputModel {
     }
     final mediaData = MediaQueryData.fromView(
         WidgetsBinding.instance.platformDispatcher.views.first);
-    final adjustY = parent.target?.canvasModel.getAdjustY() ?? 0.0;
+    final canvas = parent.target?.canvasModel;
+    final padding = canvas?.canvasPadding(mediaData) ?? mediaData.padding;
+    final adjustY = canvas?.getAdjustY() ?? 0.0;
     return Offset(
-      event.localPosition.dx - mediaData.padding.left,
-      event.localPosition.dy - mediaData.padding.top - adjustY,
+      event.localPosition.dx - padding.left,
+      event.localPosition.dy - padding.top - adjustY,
     );
   }
 

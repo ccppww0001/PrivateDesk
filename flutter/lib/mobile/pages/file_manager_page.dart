@@ -323,7 +323,7 @@ class _FileManagerPageState extends State<FileManagerPage> {
           centerTitle: true,
           title: ToggleSwitch(
             initialLabelIndex: showLocal ? 0 : 1,
-            activeBgColor: [MyTheme.idColor],
+            activeBgColor: [MyTheme.isAndroidDark(context) ? Colors.black : MyTheme.idColor],
             inactiveBgColor: Theme.of(context).brightness == Brightness.light
                 ? MyTheme.grayBg
                 : null,
@@ -1025,7 +1025,7 @@ class BottomSheetBody extends StatelessWidget {
             : viewBottomPadding;
         return Container(
             decoration: BoxDecoration(
-                color: MyTheme.accent50,
+                color: MyTheme.isAndroidDark(context) ? Colors.black : MyTheme.accent50,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(10))),
             child: SafeArea(
               top: false,

@@ -1,5 +1,45 @@
 import 'package:flutter/material.dart';
 
+class AndroidSessionToolbar extends StatelessWidget {
+  const AndroidSessionToolbar({
+    super.key,
+    required this.right,
+    required this.color,
+    required this.child,
+  });
+
+  final bool right;
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // 异步按钮尚未就绪时，空占位会占满交叉轴。限制工具栏厚度，避免遮住整张远程画面。
+    return Material(
+      color: color,
+      child: SafeArea(
+        top: right,
+        left: !right,
+        child: SizedBox(
+          width: right ? kMinInteractiveDimension : null,
+          height: right ? null : kMinInteractiveDimension,
+          child: LayoutBuilder(builder: (_, bounds) {
+            return SingleChildScrollView(
+              scrollDirection: right ? Axis.vertical : Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: right
+                    ? BoxConstraints(minHeight: bounds.maxHeight)
+                    : BoxConstraints(minWidth: bounds.maxWidth),
+                child: child,
+              ),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+}
+
 class EdgeToolbarButton extends StatefulWidget {
   const EdgeToolbarButton({
     super.key,
@@ -62,8 +102,11 @@ class _EdgeToolbarButtonState extends State<EdgeToolbarButton> {
               child: Material(
                 color: Colors.black54,
                 shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
                 child: IconButton(
                   color: Colors.white,
+                  splashColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
                   icon: const Icon(Icons.expand_less),
                   onPressed: widget.onPressed,
                 ),

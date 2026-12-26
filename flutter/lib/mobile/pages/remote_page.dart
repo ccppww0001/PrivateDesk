@@ -92,6 +92,7 @@ class RemotePage extends StatefulWidget {
 
 class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Timer? _timer;
+  late final _AndroidVideo _androidVideo;
   static const _rightBarKey = 'privatedesk-toolbar-right';
   late bool _rightBar =
       isAndroid && bind.mainGetLocalOption(key: _rightBarKey) == 'Y';
@@ -131,6 +132,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _androidVideo = _AndroidVideo(widget.id);
     gFFI.ffiModel.updateEventListener(sessionId, widget.id);
     gFFI.start(
       widget.id,
@@ -160,6 +162,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       if (gFFI.recordingModel.start) {
         showToast(translate('Automatically record outgoing sessions'));
       }
+      _androidVideo.ready();
       _disableAndroidSoftKeyboard(
           isKeyboardVisible: keyboardVisibilityController.isVisible);
       // Seed shortcut action callbacks once the session is ready, so that
@@ -195,6 +198,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   @override
   Future<void> dispose() async {
+    _androidVideo.dispose();
     _directTouchKey.currentState?.cancel();
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
@@ -237,6 +241,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       trySyncClipboard();
+      _androidVideo.setActive(true);
+    } else {
+      _androidVideo.setActive(false);
     }
   }
 
@@ -684,7 +691,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                         icon: Icon(Icons.tv),
                         onPressed: () {
                           setState(() => _showEdit = false);
-                          showOptions(context, widget.id, gFFI.dialogManager);
+                          showOptions(context, widget.id, gFFI.dialogManager, _androidVideo);
                         },
                       )
                   ] +
@@ -860,7 +867,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     return Container(
         color: MyTheme.canvasColor,
         child: Stack(children: () {
-          final image = ImagePaint(ffiModel: gFFI.ffiModel);
+          final image = ImagePaint(ffiModel: gFFI.ffiModel, video: _androidVideo);
           final paints = [
             if (directTouch || mouseGestures)
               _buildDirectTouch(image, handleSingleTouch: directTouch)
@@ -1363,9 +1370,126 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
   }
 }
 
+
+// 纹理生命周期与远程页面绑定，软件首帧保留画布初始化和回退路径。
+class _AndroidVideo {
+  static const _channel = MethodChannel('private_desk/video');
+  static const _option = 'privatedesk-android-hardware-video';
+  final String peer;
+  final info = ValueNotifier<Map<String, dynamic>>({});
+  bool enabled = bind.mainGetLocalOption(key: _option) != 'N';
+  bool _ready = false;
+  bool _active = true;
+  bool _disposed = false;
+  String? _configuration;
+  static Future<void> _pending = Future.value();
+
+  _AndroidVideo(this.peer) {
+    if (!isAndroid) return;
+    _channel.setMethodCallHandler(_onEvent);
+    gFFI.imageModel.addListener(_update);
+    gFFI.ffiModel.addListener(_update);
+  }
+
+  void ready() {
+    _ready = true;
+    _update();
+  }
+
+  void setEnabled(bool value) {
+    enabled = value;
+    bind.mainSetLocalOption(key: _option, value: value ? 'Y' : 'N');
+    info.value = {...info.value};
+    _update();
+  }
+
+  void setActive(bool value) {
+    if (_active == value) return;
+    _active = value;
+    _update();
+  }
+
+  void _update() {
+    if (!isAndroid || _disposed) return;
+    final pi = gFFI.ffiModel.pi;
+    final display = pi.currentDisplay;
+    final image = gFFI.imageModel.image;
+    final width = image?.width ?? 0;
+    final height = image?.height ?? 0;
+    final valid = _ready && _active && enabled && image != null &&
+        display >= 0 && display < pi.displays.length &&
+        width == pi.displays[display].width &&
+        height == pi.displays[display].height;
+    final config = valid ? '$display:$width:$height' : null;
+    if (config == _configuration) return;
+    final hadTexture = (info.value['textureId'] as int? ?? -1) >= 0;
+    _configuration = config;
+    _fallbackRequested = false;
+    info.value = {};
+    _pending = _pending.then((_) async {
+      try {
+        await _channel.invokeMethod<bool>('stop');
+        if (config == null || _disposed || config != _configuration) {
+          if (config == null && hadTexture && _active && !_disposed &&
+              _configuration == null && display >= 0 && display < pi.displays.length) {
+            await bind.sessionRefresh(sessionId: gFFI.sessionId, display: display);
+          }
+          return;
+        }
+        final started = await _channel.invokeMethod<bool>('start', {
+          'peer': peer, 'display': display,
+          'width': width, 'height': height,
+        });
+        if (started == true && !_disposed && config == _configuration) {
+          await bind.sessionRefresh(sessionId: gFFI.sessionId, display: display);
+        }
+      } catch (e) {
+        debugPrint('Android video: $e');
+      }
+    });
+  }
+
+  Future<void> _onEvent(MethodCall call) async {
+    if (call.method != 'onVideo' || _disposed || call.arguments is! Map) return;
+    final event = Map<String, dynamic>.from(call.arguments as Map);
+    if (event['peer'] != peer || event['display'] != gFFI.ffiModel.pi.currentDisplay ||
+        _configuration == null) return;
+    final oldTexture = info.value['textureId'] as int? ?? -1;
+    final texture = event['textureId'] as int? ?? -1;
+    info.value = event;
+    if (texture < 0 && (oldTexture >= 0 || event['reason'] != null)) {
+      // 失败通知可能重复，回退时只请求一次软件关键帧。
+      if (!_fallbackRequested) {
+        _fallbackRequested = true;
+        await bind.sessionRefresh(sessionId: gFFI.sessionId, display: event['display'] as int);
+      }
+    } else if (texture >= 0) {
+      _fallbackRequested = false;
+    }
+  }
+
+  bool _fallbackRequested = false;
+
+  void dispose() {
+    if (!isAndroid) return;
+    _disposed = true;
+    gFFI.imageModel.removeListener(_update);
+    gFFI.ffiModel.removeListener(_update);
+    _channel.setMethodCallHandler(null);
+    _pending = _pending.then((_) async {
+      try {
+        await _channel.invokeMethod<bool>('stop');
+      } catch (e) {
+        debugPrint('Android video stop: $e');
+      }
+    });
+  }
+}
+
 class ImagePaint extends StatelessWidget {
   final FfiModel ffiModel;
-  ImagePaint({Key? key, required this.ffiModel}) : super(key: key);
+  final _AndroidVideo? video;
+  ImagePaint({Key? key, required this.ffiModel, this.video}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -1379,6 +1503,30 @@ class ImagePaint extends StatelessWidget {
       }
     }
     final adjust = c.getAdjustY();
+    if (video != null && isAndroid) {
+      return ValueListenableBuilder<Map<String, dynamic>>(
+        valueListenable: video!.info,
+        builder: (context, info, _) {
+          final textureId = info['textureId'] as int? ?? -1;
+          final image = m.image;
+          if (textureId >= 0 && image != null) {
+            return Stack(children: [
+              Positioned(
+                left: (c.x / s).toInt() * s,
+                top: ((c.y + adjust) / s).toInt() * s,
+                width: image.width * s,
+                height: image.height * s,
+                child: Texture(textureId: textureId),
+              ),
+            ]);
+          }
+          return CustomPaint(
+            painter: ImagePainter(
+                image: image, x: c.x / s, y: (c.y + adjust) / s, scale: s),
+          );
+        },
+      );
+    }
     return CustomPaint(
       painter: ImagePainter(
           image: m.image, x: c.x / s, y: (c.y + adjust) / s, scale: s),
@@ -1438,7 +1586,8 @@ class CursorPaint extends StatelessWidget {
 }
 
 void showOptions(
-    BuildContext context, String id, OverlayDialogManager dialogManager) async {
+    BuildContext context, String id, OverlayDialogManager dialogManager,
+    _AndroidVideo androidVideo) async {
   var displays = <Widget>[];
   final pi = gFFI.ffiModel.pi;
   final image = gFFI.ffiModel.getConnectionImageText();
@@ -1602,6 +1751,33 @@ void showOptions(
             title: e.value.child)))
         .toList();
     final toggles = [
+      if (isAndroid)
+        ValueListenableBuilder<Map<String, dynamic>>(
+          valueListenable: androidVideo.info,
+          builder: (context, info, _) => Column(children: [
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              title: const Text('硬件低延迟解码'),
+              value: androidVideo.enabled,
+              onChanged: (value) => androidVideo.setEnabled(value == true),
+            ),
+            if ((info['textureId'] as int? ?? -1) < 0)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(info['reason'] == null ? '当前使用软件解码' : '已切换软件解码：${info['reason']}'),
+              ),
+            if ((info['textureId'] as int? ?? -1) >= 0)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text('解码器：${info['decoder']}'),
+                subtitle: Text('帧率：${info['fps']} 帧/秒  解码：${info['decodeMs']} 毫秒  '
+                    '低延迟：${info['lowLatency'] == true ? '开启' : '未开启'}'),
+              ),
+          ]),
+        ),
       ...cursorTogglesList,
       if (cursorToggles.isNotEmpty) const Divider(color: MyTheme.border),
       ...displayTogglesList,

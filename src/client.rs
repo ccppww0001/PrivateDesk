@@ -105,6 +105,8 @@ mod audio_state_tests;
 pub mod file_trait;
 pub mod helper;
 pub mod io_loop;
+#[cfg(target_os = "android")]
+mod android_video;
 pub mod screenshot;
 
 pub const MILLI1: Duration = Duration::from_millis(1);
@@ -4018,6 +4020,8 @@ pub fn start_video_thread<F, T>(
         let mut count = 0;
         let mut duration = std::time::Duration::ZERO;
         let mut skip_beginning = 0;
+        #[cfg(target_os = "android")]
+        let mut surface = android_video::SurfaceDecoder::new(session.get_id(), display);
         loop {
             if let Ok(data) = video_receiver.recv() {
                 match data {
@@ -4056,6 +4060,35 @@ pub fn start_video_thread<F, T>(
                             video_handler = Some(handler);
                         }
                         if let Some(handler) = video_handler.as_mut() {
+                            #[cfg(target_os = "android")]
+                            {
+                                let previous = surface.active;
+                                let accepted = surface.submit(&vf, !handler.record && !is_view_camera);
+                                if previous != accepted {
+                                    // 切换后旧解码器的耗时不能继续限制新路径的请求帧率。
+                                    *fps.write().unwrap() = None;
+                                    count = 0;
+                                    duration = std::time::Duration::ZERO;
+                                    skip_beginning = 0;
+                                    if accepted {
+                                        let target = session.lc.read().unwrap().custom_fps.clone();
+                                        let target = target.lock().unwrap().unwrap_or(30);
+                                        let msg = session.lc.write().unwrap().set_custom_fps(target as _, false);
+                                        session.send(Data::Message(msg));
+                                    } else {
+                                        handler.reset(Some(format));
+                                        if !android_video::key_frame(&vf) {
+                                            session.refresh_video(display as i32);
+                                            continue;
+                                        }
+                                    }
+                                }
+                                if accepted {
+                                    // 只计入接收统计，实际解码输出由 Surface 侧独立统计。
+                                    video_callback(display, &mut handler.rgb, std::ptr::null_mut(), false);
+                                    continue;
+                                }
+                            }
                             let mut pixelbuffer = true;
                             let mut tmp_chroma = None;
                             let format_changed = handler.decoder.format() != format;

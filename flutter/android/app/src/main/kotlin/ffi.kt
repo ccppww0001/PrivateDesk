@@ -24,6 +24,7 @@ object FFI {
     external fun closeAllSessions()
     external fun setFrameRawEnable(name: String, value: Boolean)
     external fun setCodecInfo(info: String)
+    external fun setPrivateDeskDecoder(decoder: Any?)
     external fun getLocalOption(key: String): String
     external fun getBuildinOption(key: String): String
     external fun onClipboardUpdate(clips: ByteBuffer)

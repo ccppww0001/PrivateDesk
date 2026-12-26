@@ -79,8 +79,11 @@ class MainActivity : FlutterActivity() {
     private var isAudioStart = false
     private val audioRecordHandle = AudioRecordHandle(this, { false }, { isAudioStart })
 
+    private var privateDeskDecoder: PrivateDeskDecoder? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        privateDeskDecoder = PrivateDeskDecoder(flutterEngine)
         if (MainService.isReady) {
             Intent(activity, MainService::class.java).also {
                 bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)
@@ -254,6 +257,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        privateDeskDecoder?.close()
+        privateDeskDecoder = null
         documentPicker.close()
         Log.e(logTag, "onDestroy")
         // The process can outlive the UI whenever something keeps it alive:

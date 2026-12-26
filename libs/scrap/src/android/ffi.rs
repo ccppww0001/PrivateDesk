@@ -23,6 +23,7 @@ lazy_static! {
     static ref JVM: RwLock<Option<JavaVM>> = RwLock::new(None);
     static ref MAIN_SERVICE_CTX: RwLock<Option<GlobalRef>> = RwLock::new(None); // MainService -> video service / audio service / info
     static ref APPLICATION_CONTEXT: RwLock<Option<GlobalRef>> = RwLock::new(None);
+    static ref PRIVATE_DESK_DECODER: RwLock<Option<GlobalRef>> = RwLock::new(None);
     static ref VIDEO_RAW: Mutex<FrameRaw> = Mutex::new(FrameRaw::new("video", MAX_VIDEO_FRAME_TIMEOUT));
     static ref AUDIO_RAW: Mutex<FrameRaw> = Mutex::new(FrameRaw::new("audio", MAX_AUDIO_FRAME_TIMEOUT));
     static ref NDK_CONTEXT_INITED: Mutex<bool> = Default::default();
@@ -259,6 +260,65 @@ pub fn get_codec_info() -> Option<MediaCodecInfos> {
 
 pub fn clear_codec_info() {
     *MEDIA_CODEC_INFOS.write().unwrap() = None;
+}
+
+// 由活动页面注册实例，避免在原生线程上按包名查找应用类。
+#[no_mangle]
+pub extern "system" fn Java_ffi_FFI_setPrivateDeskDecoder(
+    env: JNIEnv,
+    _class: JClass,
+    decoder: JObject,
+) {
+    *PRIVATE_DESK_DECODER.write().unwrap() = if decoder.is_null() {
+        None
+    } else {
+        match env.new_global_ref(decoder) {
+            Ok(reference) => Some(reference),
+            Err(error) => {
+                log::warn!("Register video decoder: {error}");
+                None
+            }
+        }
+    };
+}
+
+pub fn submit_android_video(
+    peer: &str,
+    display: usize,
+    codec: i32,
+    key: bool,
+    data: &[u8],
+) -> JniResult<bool> {
+    let Some(decoder) = PRIVATE_DESK_DECODER.read().unwrap().clone() else {
+        return Ok(false);
+    };
+    let jvm = JVM.read().unwrap();
+    let Some(jvm) = jvm.as_ref() else {
+        return Ok(false);
+    };
+    let mut env = jvm.attach_current_thread_as_daemon()?;
+    // 视频线程跨帧复用，及时释放局部引用，只跨语言复制压缩数据。
+    let result = env.with_local_frame(8, |env| {
+        let peer = env.new_string(peer)?;
+        let bytes = env.byte_array_from_slice(data)?;
+        env.call_method(
+            decoder.as_obj(),
+            "submit",
+            "(Ljava/lang/String;IIZ[B)Z",
+            &[
+                JValue::Object(peer.as_ref()),
+                JValue::Int(display as i32),
+                JValue::Int(codec),
+                JValue::Bool(key.into()),
+                JValue::Object(bytes.as_ref()),
+            ],
+        )?
+        .z()
+    });
+    if result.is_err() && env.exception_check()? {
+        env.exception_clear()?;
+    }
+    result
 }
 
 // another way to fix "reference table overflow" error caused by new_string and call_main_service_pointer_input frequently called

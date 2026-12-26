@@ -3,6 +3,10 @@ name: PrivateDesk Android arm64
 on:
   workflow_dispatch:
     inputs:
+      bridge_run:
+        description: "原生接口保持一致时复用已有的桥接产物，重新编译安卓核心"
+        type: string
+        required: false
       native_run:
         description: "仅界面或安卓平台代码变更时，可复用此工作流的原生构建运行编号"
         type: string
@@ -14,11 +18,12 @@ permissions:
 
 jobs:
   bridge:
-    if: ${{ !inputs.native_run }}
+    if: ${{ !inputs.native_run && !inputs.bridge_run }}
     uses: ./.github/workflows/bridge.yml
 
   native:
     needs: bridge
+    if: ${{ !cancelled() && !inputs.native_run && (inputs.bridge_run || needs.bridge.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -79,9 +84,25 @@ jobs:
         with:
           name: aarch64-linux-android
 
+      - name: Verify bridge source
+        if: ${{ inputs.bridge_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.bridge_run }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" \
+            --jq 'select(.path == ".github/workflows/privatedesk-android.yml" and .event == "workflow_dispatch") | .head_sha')
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/compare/$source_sha...$GITHUB_SHA" | jq -e '
+            (.status == "ahead" or .status == "identical") and (.files | length < 300) and
+            all(.files[]; (.status != "renamed") and (.filename | test("^(src/client/android_video\\.rs$|flutter/lib/|flutter/test/|flutter/android/app/src/main/kotlin/|docs/|\\.github/workflows/privatedesk-android\\.yml$)")))'
+
       - name: Restore bridge for this commit
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.bridge_run || github.run_id }}
           name: bridge-artifact
           path: .
 
@@ -174,7 +195,7 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.native_run || github.run_id }}
+          run-id: ${{ inputs.bridge_run || inputs.native_run || github.run_id }}
           name: bridge-artifact
           path: .
 

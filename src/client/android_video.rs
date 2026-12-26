@@ -1,4 +1,5 @@
 use super::{video_frame::Union, VideoFrame};
+use hbb_common::log;
 use scrap::android::ffi::submit_android_video;
 
 pub(super) struct SurfaceDecoder {

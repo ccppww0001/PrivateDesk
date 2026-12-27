@@ -1,0 +1,121 @@
+name: PrivateDesk Windows x64
+
+on:
+  push:
+    branches: [privatedesk/windows-video]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 240
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify bridge source
+        shell: pwsh
+        run: |
+          # 此哈希来自桥接产物所属提交的接口文件，接口变化时必须重新生成桥接产物。
+          if ((git rev-parse HEAD:src/flutter_ffi.rs) -ne '6969ace0ceba18566287330c2684d64eb6b1e550') {
+            throw 'src/flutter_ffi.rs 与桥接产物不匹配'
+          }
+
+      - name: Restore bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          repository: ccppww0001/PrivateDesk
+          run-id: 51888550786
+          name: bridge-artifact
+          path: .
+
+      - name: Install LLVM
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: 15.0.6
+
+      - name: Install Flutter
+        shell: pwsh
+        run: |
+          $release = (Invoke-RestMethod 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json').releases |
+            Where-Object { $_.version -eq '3.24.5' -and $_.channel -eq 'stable' } | Select-Object -First 1
+          $archive = "$env:RUNNER_TEMP\flutter.zip"
+          curl.exe -fL --retry 3 "https://storage.googleapis.com/flutter_infra_release/releases/$($release.archive)" -o $archive
+          if ((Get-FileHash $archive).Hash -ne $release.sha256) { throw 'Flutter 校验失败' }
+          7z x $archive "-o$env:RUNNER_TEMP" -y -bso0
+          "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
+          git config --global --add safe.directory "$env:RUNNER_TEMP\flutter"
+
+      - name: Prepare Flutter engine
+        shell: pwsh
+        run: |
+          flutter precache --windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile "$env:RUNNER_TEMP\windows-x64-release.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\windows-x64-release.zip" -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'Flutter 引擎校验失败' }
+          Expand-Archive "$env:RUNNER_TEMP\windows-x64-release.zip" -DestinationPath "$env:RUNNER_TEMP\windows-x64-release"
+          Copy-Item "$env:RUNNER_TEMP\windows-x64-release\*" "$env:RUNNER_TEMP\flutter\bin\cache\artifacts\engine\windows-x64-release\" -Force -Recurse
+
+      - name: Patch Flutter
+        shell: bash
+        run: |
+          flutter_root=$(dirname "$(dirname "$(which flutter)")")
+          git -C "$flutter_root" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+
+      - name: Get Flutter packages
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.75'
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+
+      - name: Restore vcpkg cache
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: x86_64-pc-windows-msvc
+
+      - name: Install native dependencies
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Save native dependencies
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: x86_64-pc-windows-msvc
+
+      - name: Build Windows client
+        shell: pwsh
+        run: |
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'flutter/build/windows/x64/runner/Release/rustdesk.exe')) { throw '客户端可执行文件缺失' }
+
+      - name: Upload Windows client
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: PrivateDesk-windows-x64
+          path: flutter/build/windows/x64/runner/Release/
+          if-no-files-found: error

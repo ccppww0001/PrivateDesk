@@ -65,6 +65,10 @@ use std::{
 pub const OPTION_REFRESH: &'static str = "refresh";
 
 mod static_refresh;
+#[cfg(windows)]
+mod windows_frame_clock;
+#[cfg(windows)]
+pub(super) mod windows_timing;
 
 #[cfg(windows)]
 const DXGI_RECOVERY_LIMIT: usize = 3;
@@ -744,6 +748,10 @@ fn run(vs: VideoService) -> ResultType<()> {
         capture_height,
     );
     let (mut second_instant, mut send_counter) = (Instant::now(), 0);
+    #[cfg(windows)]
+    let mut frame_clock = windows_frame_clock::FrameClock::new(Instant::now(), spf);
+    #[cfg(windows)]
+    let mut capture_stats = windows_timing::CaptureStats::new();
 
     while sp.ok() {
         #[cfg(windows)]
@@ -815,7 +823,15 @@ fn run(vs: VideoService) -> ResultType<()> {
 
         let time = now - start;
         let ms = (time.as_secs() * 1000 + time.subsec_millis() as u64) as i64;
-        let res = match c.frame(spf) {
+        #[cfg(windows)]
+        let capture_started = Instant::now();
+        let captured = c.frame(spf);
+        #[cfg(windows)]
+        capture_stats.capture(
+            capture_started.elapsed(),
+            captured.as_ref().map(|frame| frame.valid()).unwrap_or(false),
+        );
+        let res = match captured {
             Ok(frame) => {
                 repeat_encode_counter = 0;
                 if frame.valid() {
@@ -1024,6 +1040,15 @@ fn run(vs: VideoService) -> ResultType<()> {
         let elapsed = now.elapsed();
         // may need to enable frame(timeout)
         log::trace!("{:?} {:?}", time::Instant::now(), elapsed);
+        #[cfg(windows)]
+        {
+            capture_stats.report(spf);
+            let wait = frame_clock.wait(now, Instant::now(), spf);
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+        }
+        #[cfg(not(windows))]
         if elapsed < spf {
             std::thread::sleep(spf - elapsed);
         }
@@ -1300,7 +1325,12 @@ fn handle_one_frame(
     let mut vpx_no_output = false;
     let first = *first_frame;
     *first_frame = false;
-    match encoder.encode_to_message(frame, ms) {
+    #[cfg(windows)]
+    let encode_started = Instant::now();
+    let encoded = encoder.encode_to_message(frame, ms);
+    #[cfg(windows)]
+    windows_timing::record_encode(encode_started.elapsed());
+    match encoded {
         Ok(mut vf) => {
             *encode_fail_counter = 0;
             *encoder_warmed_up = true;

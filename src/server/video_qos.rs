@@ -563,6 +563,11 @@ impl VideoQoS {
             fps = user
                 .delay
                 .accelerate_startup(current_fps, fps, user_cap, delay, braked);
+            // 首次探测超时还没有可用的网络基准。保留本次降帧，后续仍须连续两次低排队延迟才加速。
+            #[cfg(windows)]
+            if braked && user_cap > FPS && user.delay.rtt_calculator.get_rtt().is_none() {
+                user.delay.startup_good_samples = 0;
+            }
             reduce_bitrate = bitrate_first
                 && user.delay.needs_bitrate_reduction()
                 && user.delay.replies_after_bitrate_reduction.is_none();

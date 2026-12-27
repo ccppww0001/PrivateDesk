@@ -792,6 +792,8 @@ impl Connection<'_> {
             (_tx_clip, rx_clip) = mpsc::unbounded_channel::<i32>();
         }
 
+        #[cfg(windows)]
+        let mut video_send_stats = video_service::windows_timing::SendStats::new();
         let mut manual_disconnect = false;
         loop {
             tokio::select! {
@@ -1153,7 +1155,18 @@ impl Connection<'_> {
                             video_service::notify_video_frame_fetched(vf.display as usize, id, Some(instant.into()));
                         }
                     }
-                    if let Err(err) = conn.stream.send(&value as &Message).await {
+                    #[cfg(windows)]
+                    let is_video = matches!(&value.union, Some(message::Union::VideoFrame(_)));
+                    #[cfg(windows)]
+                    let queue_wait = instant.elapsed();
+                    #[cfg(windows)]
+                    let send_started = Instant::now();
+                    let send_result = conn.stream.send(&value as &Message).await;
+                    #[cfg(windows)]
+                    if is_video && send_result.is_ok() {
+                        video_send_stats.record(queue_wait, send_started.elapsed(), conn.network_delay);
+                    }
+                    if let Err(err) = send_result {
                         conn.on_close(&err.to_string(), false).await;
                         break;
                     }

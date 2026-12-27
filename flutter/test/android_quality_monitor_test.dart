@@ -5,6 +5,18 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('切屏重新通告与手动关闭都不冒充十位输出', () {
+    final info = <String, dynamic>{
+      'textureId': 2, 'displayHdr10': true, 'decoderHdr10': true,
+      'hdrAllowed': false, 'hdrOffered': false,
+    };
+    String status() => androidQualityLines(QualityMonitorData(), info, {'hdr'}).single;
+    expect(status(), contains('已手动关闭'));
+    info.addAll({'hdrAllowed': true, 'hdrOffered': true});
+    expect(status(), contains('已请求 HDR10'));
+    expect(status(), isNot(contains('10 位')));
+  });
+
   test('英文与中文均区分低延迟请求和实际启用', () {
     final info = <String, dynamic>{
       'textureId': 1, 'lowLatencyRequested': true, 'lowLatencyAdvertised': false,

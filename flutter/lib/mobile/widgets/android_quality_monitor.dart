@@ -61,6 +61,11 @@ List<String> androidQualityLines(
     {bool english = false}) {
   final hardware = (video['textureId'] as int? ?? -1) >= 0;
   final hdr = hardware && video['hdrSurface'] == true;
+  final hdrStatus = video['hdrAllowed'] == false
+      ? (english ? 'SDR · HDR10 disabled' : '标准动态范围 · 已手动关闭 HDR10')
+      : video['hdrOffered'] == true
+          ? (english ? 'SDR · HDR10 requested' : '标准动态范围 · 已请求 HDR10')
+          : (english ? 'SDR' : '标准动态范围');
   final values = <String, String>{};
   if (hardware) {
     final frames = video['submittedFrames'];
@@ -110,7 +115,7 @@ List<String> androidQualityLines(
         ? '$capability\nHEVC Main 10 · 10-bit 4:2:0 · mastering verified'
             '\nBT.2020 · PQ · limited · ${format.isEmpty ? "bit depth unknown" : format}'
             '\nMetadata ${support("hdrMetadata")} · ${video["hdrRendered"] == true ? "Rendered" : "Awaiting render"}'
-        : '$capability\n${video["hdrPending"] == true ? "Preparing SurfaceView" : "SDR"}'
+        : '$capability\n${video["hdrPending"] == true ? "Preparing SurfaceView" : hdrStatus}'
             '${video["reason"] == null ? "" : " · Hardware fallback"}';
   } else if (fields.contains('hdr')) {
     final capability = '屏幕${video['displayHdr10'] == true ? '支持' : '未确认'} HDR10，'
@@ -119,7 +124,7 @@ List<String> androidQualityLines(
         ? '$capability\n码流 HEVC Main 10 · 10 位 4:2:0 · 主显示器元数据已验证'
             '\n解码输出 BT.2020 · PQ · 有限范围 · ${video['hdrOutputFormat'] ?? '位深未报告'}'
             '\n静态元数据${video['hdrMetadata'] == true ? '已报告' : '未报告'} · SurfaceView ${video['hdrRendered'] == true ? '已收到渲染回调' : '等待渲染回调'}'
-        : '$capability\n${video['hdrPending'] == true ? '正在准备原生显示表面' : '标准动态范围'}'
+        : '$capability\n${video['hdrPending'] == true ? '正在准备原生显示表面' : hdrStatus}'
             '${video['reason'] == null ? '' : ' · ${video['reason']}'}';
   }
   values.addAll(english ? {

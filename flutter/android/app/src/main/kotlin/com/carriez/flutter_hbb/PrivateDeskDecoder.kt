@@ -40,7 +40,6 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     private var originalRate: Float? = null
     private var hdrView: SurfaceView? = null
     @Volatile private var hdrSurface: Surface? = null
-    private var hdrFailed = false
     private var originalColorMode: Int? = null
     // Flutter 需要先用软件首帧建立坐标。只暂存该会话的连续帧，交接后立即清空。
     private var preparingPeer: String? = null
@@ -50,7 +49,8 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     private class Packet(val codec: Int, val key: Boolean, var data: ByteArray)
     private class Session(
         val peer: String, val display: Int, val width: Int, val height: Int,
-        val texture: TextureRegistry.SurfaceTextureEntry, val surface: Surface
+        val texture: TextureRegistry.SurfaceTextureEntry, val surface: Surface,
+        val allowHdr: Boolean
     ) {
         val queue = ArrayDeque<Packet>()
         val inputs = ArrayDeque<Int>()
@@ -69,6 +69,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         var lowLatencyRequested = false
         var vendorParameters = emptyList<String>()
         var decoderHdr10 = false
+        var hdrOffered = false
         @Volatile var hdrOutputVerified = false
         @Volatile var hdrRendered = false
         var hdrOutputFormat = ""
@@ -89,16 +90,17 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         engine.platformViewsController.registry.registerViewFactory("private_desk/hdr_surface", object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
             override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
                 val view = SurfaceView(context)
+                val owner = current
                 hdrView = view
                 view.holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {
-                        if (hdrView !== view) return
+                        if (hdrView !== view || current !== owner) return
                         hdrSurface = holder.surface
                         current?.let { session -> handler.post { pump(session) } }
                     }
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        if (hdrView !== view) return
+                        if (hdrView !== view || current !== owner) return
                         hdrSurface = null
                         current?.let { session ->
                             if (session.hdrSurfaceRequested) fail(session, "高动态范围显示表面已销毁")
@@ -121,7 +123,6 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                 "prepare" -> {
                     if (!closed && Build.VERSION.SDK_INT >= 23) {
                         stop()
-                        hdrFailed = false
                         synchronized(lock) { preparingPeer = call.argument<String>("peer") }
                         FFI.setPrivateDeskDecoder(this)
                     }
@@ -135,7 +136,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                     if (closed || Build.VERSION.SDK_INT < 23 || peer == null || display == null || width == null || height == null || width <= 0 || height <= 0) {
                         result.success("failed")
                     } else {
-                        val started = start(peer, display, width, height)
+                        val started = start(peer, display, width, height, call.argument<Boolean>("allowHdr") != false)
                         result.success(when {
                             !started -> "failed"
                             current?.reused == true -> "reused"
@@ -149,7 +150,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         }
     }
 
-    private fun start(peer: String, display: Int, width: Int, height: Int): Boolean {
+    private fun start(peer: String, display: Int, width: Int, height: Int, allowHdr: Boolean): Boolean {
         val old = current
         if (old != null && !old.failed && old.peer == peer && old.display == display && old.width == width && old.height == height) return true
         if (old != null) stop()
@@ -157,7 +158,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             val texture = engine.renderer.createSurfaceTexture()
             try {
                 texture.surfaceTexture().setDefaultBufferSize(width, height)
-                val session = Session(peer, display, width, height, texture, Surface(texture.surfaceTexture()))
+                val session = Session(peer, display, width, height, texture, Surface(texture.surfaceTexture()), allowHdr)
                 // 菜单动画也会重绘同一张纹理，只统计新视频缓冲区的时间戳。
                 val surfaceTexture = texture.surfaceTexture()
                 var lastTimestamp = 0L
@@ -180,7 +181,6 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                     preparingPeer = null
                     current = session
                 }
-                updateHdrCapability()
                 try {
                     FFI.setPrivateDeskDecoder(this)
                 } catch (e: Exception) {
@@ -210,6 +210,8 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             current = null
         }
         FFI.setPrivateDeskDecoder(null)
+        hdrView = null
+        hdrSurface = null
         if (session == null) return
         FFI.setPrivateDeskHdrCapability(session.peer, false)
         if (Build.VERSION.SDK_INT >= 26) originalColorMode?.let { window.colorMode = it; originalColorMode = null }
@@ -399,6 +401,14 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                 session.statsAt = now
                 main.post {
                     if (current === session && !session.failed) {
+                        // 每个显示器独立探测，旧屏失败只结束原来的解码会话。
+                        if (!session.hdrOffered && session.allowHdr && session.codecType == 265 &&
+                            session.decoderHdr10 && Build.VERSION.SDK_INT >= 26 &&
+                            window.decorView.display?.hdrCapabilities?.supportedHdrTypes
+                                ?.contains(android.view.Display.HdrCapabilities.HDR_TYPE_HDR10) == true) {
+                            session.hdrOffered = true
+                            FFI.setPrivateDeskHdrCapability(session.peer, true)
+                        }
                         notifyVideo(session, session.texture.id(), null, fps, decodeMs, textureFps, submitted, decoded, consumed, elapsed)
                     }
                 }
@@ -544,7 +554,6 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         main.post {
             if (current === session) {
                 if (session.codecType == 26510 || session.hdrSurfaceRequested) {
-                    hdrFailed = true
                     FFI.setPrivateDeskHdrCapability(session.peer, false)
                     if (Build.VERSION.SDK_INT >= 26) originalColorMode?.let { window.colorMode = it; originalColorMode = null }
                 }
@@ -598,6 +607,8 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             "lowLatencyRequested" to session.lowLatencyRequested,
             "vendorParameters" to session.vendorParameters,
             "decoderHdr10" to session.decoderHdr10,
+            "hdrAllowed" to session.allowHdr,
+            "hdrOffered" to (session.hdrOffered && !session.failed),
             "hdrSurface" to (textureId >= 0 && session.codecType == 26510 && session.hdrOutputVerified),
             "hdrRendered" to session.hdrRendered,
             "hdrOutputFormat" to session.hdrOutputFormat,
@@ -611,28 +622,6 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             "refreshHz" to (display?.refreshRate?.toInt() ?: 0))
         if (reason != null) event["reason"] = reason
         channel.invokeMethod("onVideo", event)
-    }
-
-    private fun updateHdrCapability() {
-        val session = current ?: return
-        val display = window.decorView.display
-        val supported = !hdrFailed && Build.VERSION.SDK_INT >= 26 &&
-            display?.hdrCapabilities?.supportedHdrTypes?.contains(android.view.Display.HdrCapabilities.HDR_TYPE_HDR10) == true &&
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                !info.isEncoder && (if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else {
-                    val name = info.name.lowercase()
-                    !name.startsWith("omx.google.") && !name.startsWith("c2.android.") && !name.startsWith("omx.ffmpeg.")
-                }) &&
-                    info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) } &&
-                    try {
-                        val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
-                        caps.videoCapabilities?.isSizeSupported(session.width, session.height) == true && caps.profileLevels.any {
-                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
-                                (Build.VERSION.SDK_INT >= 29 && it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
-                        }
-                    } catch (_: Exception) { false }
-            }
-        FFI.setPrivateDeskHdrCapability(session.peer, supported)
     }
 }
 

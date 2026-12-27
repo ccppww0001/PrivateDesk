@@ -1402,11 +1402,14 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
 class _AndroidVideo {
   static const _channel = MethodChannel('private_desk/video');
   static const _option = 'privatedesk-android-hardware-video';
+  static const _hdrOption = 'privatedesk-android-hdr10';
+  bool allowHdr = isAndroid && bind.mainGetLocalOption(key: _hdrOption) != 'N';
   final String peer;
   final info = ValueNotifier<Map<String, dynamic>>({});
   bool enabled = isAndroid && bind.mainGetLocalOption(key: _option) != 'N';
   bool _ready = false;
   bool _preparing = false;
+  bool _switching = false;
   bool _active = true;
   bool _disposed = false;
   String? _configuration;
@@ -1448,6 +1451,29 @@ class _AndroidVideo {
     _update();
   }
 
+  // 先明确撤销旧屏的能力，再切换。两个事件可能落在同一个 Rust 状态采样周期内。
+  Future<void> restartVideo({int? display, bool? hdr}) async {
+    if (_disposed || !_active || _switching) return;
+    if (hdr != null) {
+      allowHdr = hdr;
+      bind.mainSetLocalOption(key: _hdrOption, value: hdr ? 'Y' : 'N');
+    }
+    _switching = true;
+    try {
+      _update();
+      await _pending;
+      if (_disposed || !_active) return;
+      await bind.sessionChangePreferCodec(sessionId: gFFI.sessionId);
+      if (_disposed || !_active) return;
+      if (display != null) {
+        openMonitorInTheSameTab(display, gFFI, gFFI.ffiModel.pi);
+      }
+    } finally {
+      _switching = false;
+      _update();
+    }
+  }
+
   void _update() {
     if (!isAndroid || _disposed) return;
     final pi = gFFI.ffiModel.pi;
@@ -1455,7 +1481,7 @@ class _AndroidVideo {
     final image = gFFI.imageModel.image;
     final width = image?.width ?? 0;
     final height = image?.height ?? 0;
-    final valid = _ready && _active && enabled && image != null &&
+    final valid = _ready && _active && !_switching && enabled && image != null &&
         display >= 0 && display < pi.displays.length &&
         width == pi.displays[display].width &&
         height == pi.displays[display].height;
@@ -1471,7 +1497,7 @@ class _AndroidVideo {
         if (config != _configuration || _disposed) return;
         if (config == null) {
           await _channel.invokeMethod<bool>('stop');
-          if (hadTexture && _active && !_disposed &&
+          if (hadTexture && _active && !_switching && !_disposed &&
               _configuration == null && display >= 0 && display < pi.displays.length) {
             await bind.sessionRefresh(sessionId: gFFI.sessionId, display: display);
           }
@@ -1479,6 +1505,7 @@ class _AndroidVideo {
         }
         final started = await _channel.invokeMethod<String>('start', {
           'peer': peer, 'display': display,
+          'allowHdr': allowHdr,
           'width': width, 'height': height,
         });
         if (!_disposed && config == _configuration) {
@@ -1527,6 +1554,10 @@ class _AndroidVideo {
       }
     } else if (texture >= 0) {
       _fallbackRequested = false;
+      // 新表面首次输出普通画面后显式通告，避免切回相同分辨率时丢失协商。
+      if (oldTexture != texture && event['hdrOffered'] == true) {
+        await bind.sessionChangePreferCodec(sessionId: gFFI.sessionId);
+      }
     }
   }
 
@@ -1691,10 +1722,14 @@ void showOptions(
         : Theme.of(context).colorScheme.primary.withOpacity(0.6);
     for (var i = 0; i < pi.displays.length; ++i) {
       children.add(InkWell(
-          onTap: () {
+          onTap: () async {
             if (i == cur) return;
-            openMonitorInTheSameTab(i, gFFI, pi);
-            androidVideo._update();
+            if (isAndroid && androidVideo.enabled) {
+              await androidVideo.restartVideo(display: i);
+            } else {
+              openMonitorInTheSameTab(i, gFFI, pi);
+              androidVideo._update();
+            }
             gFFI.dialogManager.dismissAll();
           },
           child: Ink(
@@ -1842,6 +1877,14 @@ void showOptions(
               title: const Text('硬件低延迟解码'),
               value: androidVideo.enabled,
               onChanged: (value) => androidVideo.setEnabled(value == true),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('允许 HDR10 高动态范围'),
+              value: androidVideo.allowHdr,
+              onChanged: androidVideo.enabled
+                  ? (value) => androidVideo.restartVideo(hdr: value)
+                  : null,
             ),
             if ((info['textureId'] as int? ?? -1) < 0)
               ListTile(

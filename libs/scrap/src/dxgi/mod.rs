@@ -73,7 +73,7 @@ pub struct Capturer {
     frame_state: FrameState,
     hdr: Option<hdr::HdrToSdr>,
     #[cfg(feature = "vram")]
-    keep_scrgb: bool,
+    scrgb_input: Option<ComPtr<ID3D11Texture2D>>,
 }
 
 impl Capturer {
@@ -195,7 +195,7 @@ impl Capturer {
             frame_state: FrameState::Idle,
             hdr: None,
             #[cfg(feature = "vram")]
-            keep_scrgb: false,
+            scrgb_input: None,
         })
     }
 
@@ -642,8 +642,18 @@ impl Capturer {
             let mut frame_desc: D3D11_TEXTURE2D_DESC = mem::zeroed();
             (*self.texture.0).GetDesc(&mut frame_desc);
             #[cfg(feature = "vram")]
-            if self.keep_scrgb {
-                // 纹理由当前采集器持有至下次取帧，编码器同步校验格式并复制。
+            if let Some(input) = &self.scrgb_input {
+                // 同一设备的即时上下文按序执行复制和后续着色。格式改变时由编码器触发回退。
+                if (1..=11).contains(&timeout)
+                    && frame_desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
+                    && frame_desc.Width as usize == self.width
+                    && frame_desc.Height as usize == self.height
+                {
+                    let target = input.0;
+                    (*self.context.0).CopyResource(target as _, self.texture.0 as _);
+                    self.release_frame()?;
+                    return Ok((target as _, 0));
+                }
                 return Ok((self.texture.0 as *mut c_void, 0));
             }
             // 视频服务用目标帧间隔作为超时。只为每秒约 90 帧及以上的会话提前归还。

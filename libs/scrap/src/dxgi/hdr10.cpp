@@ -142,7 +142,8 @@ struct Session {
         if (api.nvEncGetEncodeCaps(enc, NV_ENC_CODEC_HEVC_GUID, &caps, &ten) || !ten) return false;
         init.version = NV_ENC_INITIALIZE_PARAMS_VER;
         init.encodeGUID = NV_ENC_CODEC_HEVC_GUID;
-        init.presetGUID = NV_ENC_PRESET_P3_GUID;
+        // 高帧率时优先缩短同步编码时间，普通会话保留原画质预设。
+        init.presetGUID = fps >= 90 ? NV_ENC_PRESET_P1_GUID : NV_ENC_PRESET_P3_GUID;
         init.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
         init.encodeWidth = init.darWidth = w;
         init.encodeHeight = init.darHeight = h;
@@ -194,7 +195,7 @@ struct Session {
             D3D11_TEXTURE2D_DESC d{};
             frame->GetDesc(&d);
             if (d.Format != DXGI_FORMAT_R16G16B16A16_FLOAT || d.Width != w || d.Height != h) return -2;
-            ctx->CopyResource(source.Get(), frame);
+            if (frame != source.Get()) ctx->CopyResource(source.Get(), frame);
             ctx->CSSetShaderResources(0, 1, view.GetAddressOf());
             for (UINT i = 0; i < 2; ++i) {
                 ctx->CSSetShader(cs[i].Get(), nullptr, 0);
@@ -252,6 +253,13 @@ extern "C" void* pd_hdr_create(ID3D11Device* dev, IDXGIOutput* output, uint32_t 
     } catch (...) {}
     return nullptr;
 }
+// 采集器独立持有输入纹理引用，复制完成后即可归还桌面帧。
+extern "C" ID3D11Texture2D* pd_hdr_source(void* state) noexcept {
+    auto* texture = static_cast<Session*>(state)->source.Get();
+    texture->AddRef();
+    return texture;
+}
+
 extern "C" int pd_hdr_encode(void* state, ID3D11Texture2D* frame,
                             const uint8_t** out, size_t* len) noexcept {
     try { return static_cast<Session*>(state)->encode(frame, out, len); }

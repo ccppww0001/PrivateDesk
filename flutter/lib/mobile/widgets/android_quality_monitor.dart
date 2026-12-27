@@ -27,6 +27,22 @@ const androidQualityFields = <String, String>{
   'first': '首帧复用',
 };
 
+const _englishFields = {
+  'received': 'Network receive', 'input': 'Decoder input',
+  'output': 'Decoder output', 'texture': 'Texture', 'delay': 'Latency',
+  'decode': 'Decode time', 'speed': 'Speed', 'fps': 'Frame rate',
+  'bitrate': 'Bitrate', 'codec': 'Codec', 'chroma': 'Chroma',
+  'refresh': 'Refresh rate', 'decoder': 'Decoder', 'hdr': 'HDR',
+  'lowLatency': 'Low latency', 'waits': 'Queue waits',
+  'resyncs': 'Resyncs', 'first': 'First frame',
+};
+
+const _language = 'privatedesk-monitor-language';
+const _layout = 'privatedesk-monitor-layout';
+final _english = ValueNotifier(bind.mainGetLocalOption(key: _language) == 'en');
+final _vertical = ValueNotifier(bind.mainGetLocalOption(key: _layout) == 'vertical');
+final _preferences = Listenable.merge([_selected, _english, _vertical]);
+
 const _defaults = {'received', 'input', 'output', 'texture', 'delay', 'decode'};
 
 Set<String> androidQualityParseFields(String value) {
@@ -41,7 +57,8 @@ String _value(Object? value) => value == null ? '-' : '$value';
 
 /// 仅硬件解码有效时显示其专属统计，软件回退时保留原有帧率和延迟。
 List<String> androidQualityLines(
-    QualityMonitorData data, Map<String, dynamic> video, Set<String> fields) {
+    QualityMonitorData data, Map<String, dynamic> video, Set<String> fields,
+    {bool english = false}) {
   final hardware = (video['textureId'] as int? ?? -1) >= 0;
   final hdr = hardware && video['hdrSurface'] == true;
   final values = <String, String>{};
@@ -51,20 +68,51 @@ List<String> androidQualityLines(
     final input = frames is num && ms is num && ms >= 1000
         ? (frames * 1000 ~/ ms).toString()
         : '-';
-    values.addAll({
+    // MediaCodec 接受配置并不证实驱动已启用低延迟。
+    final low = video['lowLatencyRequested'] == true
+        ? video['lowLatencyAdvertised'] == true
+            ? (english ? 'Requested' : '已请求')
+            : (english ? 'Requested (unconfirmed)' : '已请求（未确认）')
+        : (english ? 'Not requested' : '未请求');
+    final decode = video['decodeMs'] is num
+        ? (video['decodeMs'] as num).toStringAsFixed(2) : '-';
+    values.addAll(english ? {
+      'input': 'In $input fps',
+      'output': 'Out ${_value(video['fps'])} fps',
+      'texture': hdr ? 'SurfaceView' : 'Texture ${_value(video['textureFps'])} fps',
+      'decode': 'Decode $decode ms',
+      'refresh': 'Refresh ${_value(video['refreshHz'])} Hz',
+      'decoder': 'Decoder ${_value(video['decoder'])}',
+      'lowLatency': 'Low latency $low',
+      'waits': 'Waits ${_value(video['queueWaits'])}',
+      'resyncs': 'Resyncs ${_value(video['resyncs'])}',
+      'first': video['reused'] == true ? 'First frame reused' : 'First frame reloaded',
+    } : {
       'input': '输入 $input 帧/秒',
       'output': '输出 ${_value(video['fps'])} 帧/秒',
       'texture': hdr ? '原生显示表面' : '纹理 ${_value(video['textureFps'])} 帧/秒',
-      'decode': '解码 ${video['decodeMs'] is num ? (video['decodeMs'] as num).toStringAsFixed(2) : '-'} 毫秒',
+      'decode': '解码 $decode 毫秒',
       'refresh': '刷新 ${_value(video['refreshHz'])} 赫兹',
       'decoder': '解码器 ${_value(video['decoder'])}',
-      'lowLatency': '低延迟 ${video['lowLatencyRequested'] == true ? (video['lowLatencyAdvertised'] == true ? '已请求' : '试探请求') : '未启用'}',
+      'lowLatency': '低延迟 $low',
       'waits': '等待 ${_value(video['queueWaits'])} 次',
       'resyncs': '重同步 ${_value(video['resyncs'])} 次',
       'first': video['reused'] == true ? '首帧已复用' : '首帧已重取',
     });
   }
-  if (fields.contains('hdr')) {
+  if (fields.contains('hdr') && english) {
+    String support(String key) => video[key] == true ? 'yes' : '?';
+    final capability = 'HDR10 display ${support("displayHdr10")} · decoder ${support("decoderHdr10")}';
+    final format = (video['hdrOutputFormat'] as String? ?? '')
+        .replaceAll('格式 ', 'Format ').replaceAll('，', ', ')
+        .replaceAll('位深未报告', 'bit depth unknown');
+    values['hdr'] = hdr
+        ? '$capability\nHEVC Main 10 · 10-bit 4:2:0 · mastering verified'
+            '\nBT.2020 · PQ · limited · ${format.isEmpty ? "bit depth unknown" : format}'
+            '\nMetadata ${support("hdrMetadata")} · ${video["hdrRendered"] == true ? "Rendered" : "Awaiting render"}'
+        : '$capability\n${video["hdrPending"] == true ? "Preparing SurfaceView" : "SDR"}'
+            '${video["reason"] == null ? "" : " · Hardware fallback"}';
+  } else if (fields.contains('hdr')) {
     final capability = '屏幕${video['displayHdr10'] == true ? '支持' : '未确认'} HDR10，'
         '解码器${video['decoderHdr10'] == true ? '支持' : '未确认'} HDR10';
     values['hdr'] = hdr
@@ -74,7 +122,15 @@ List<String> androidQualityLines(
         : '$capability\n${video['hdrPending'] == true ? '正在准备原生显示表面' : '标准动态范围'}'
             '${video['reason'] == null ? '' : ' · ${video['reason']}'}';
   }
-  values.addAll({
+  values.addAll(english ? {
+    'received': 'Received ${_value(data.receivedFps)} fps',
+    'delay': 'Latency ${_value(data.delay)} ms',
+    'speed': 'Speed ${_value(data.speed)}',
+    'fps': 'Frame rate ${_value(data.fps)}',
+    'bitrate': 'Target ${_value(data.targetBitrate)} kbps',
+    'codec': 'Codec ${_value(data.codecFormat)}',
+    'chroma': hdr ? 'Chroma 4:2:0' : 'Chroma ${_value(data.chroma)}',
+  } : {
     'received': '接收 ${_value(data.receivedFps)} 帧/秒',
     'delay': '延迟 ${_value(data.delay)} 毫秒',
     'speed': '速度 ${_value(data.speed)}',
@@ -88,9 +144,9 @@ List<String> androidQualityLines(
       .map((key) => values[key]!)
       .toList();
   if (!hardware && fields.contains('input') && !fields.contains('fps')) {
-    result.insert(0, '帧率 ${_value(data.fps)}');
+    result.insert(0, values['fps']!);
   }
-  if (!hardware && result.isEmpty) result.add('软件解码');
+  if (!hardware && result.isEmpty) result.add(english ? 'Software decoding' : '软件解码');
   return result;
 }
 
@@ -111,10 +167,12 @@ class AndroidQualityMonitor extends StatelessWidget {
             ? const SizedBox.shrink()
             : ValueListenableBuilder<Map<String, dynamic>>(
                 valueListenable: video,
-                builder: (context, info, _) => ValueListenableBuilder<Set<String>>(
-                  valueListenable: _selected,
-                  builder: (context, fields, _) => AndroidQualityMonitorContent(
-                    lines: androidQualityLines(model.data, info, fields),
+                builder: (context, info, _) => ListenableBuilder(
+                  listenable: _preferences,
+                  builder: (context, _) => AndroidQualityMonitorContent(
+                    vertical: _vertical.value,
+                    lines: androidQualityLines(model.data, info, _selected.value,
+                        english: _english.value),
                   ),
                 ),
               ),
@@ -122,25 +180,28 @@ class AndroidQualityMonitor extends StatelessWidget {
 }
 
 class AndroidQualityMonitorContent extends StatelessWidget {
-  const AndroidQualityMonitorContent({super.key, required this.lines});
+  const AndroidQualityMonitorContent({super.key, required this.lines, this.vertical = false});
+
+  final bool vertical;
 
   final List<String> lines;
 
   @override
   Widget build(BuildContext context) {
     if (lines.isEmpty) return const SizedBox.shrink();
+    final items = lines.map((line) => Text(line,
+        style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.35))).toList();
     return IgnorePointer(
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 300),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width - 24,
+          maxHeight: MediaQuery.sizeOf(context).height - 24,
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
         color: Colors.black.withAlpha(160),
-        child: Wrap(
-          spacing: 8,
-          children: lines
-              .map((line) => Text(line,
-                  style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.35)))
-              .toList(),
-        ),
+        child: vertical
+            ? Wrap(direction: Axis.vertical, runSpacing: 8, children: items)
+            : Wrap(spacing: 8, children: items),
       ),
     );
   }
@@ -150,15 +211,38 @@ class AndroidQualityMonitorSettings extends StatelessWidget {
   const AndroidQualityMonitorSettings({super.key});
 
   @override
-  Widget build(BuildContext context) => ExpansionTile(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _preferences,
+    builder: (context, _) {
+      final en = _english.value;
+      final selected = _selected.value;
+      return ExpansionTile(
         tilePadding: EdgeInsets.zero,
-        title: const Text('质量监测显示项'),
+        title: Text(en ? 'Quality monitor' : '质量监测显示项'),
         children: [
-          ValueListenableBuilder<Set<String>>(
-            valueListenable: _selected,
-            builder: (context, selected, _) => Wrap(
-              spacing: 6,
-              children: androidQualityFields.entries.map((entry) {
+          Wrap(spacing: 6, children: [
+            for (final english in [false, true])
+              ChoiceChip(
+                label: Text(english ? 'English' : '中文'),
+                selected: en == english,
+                onSelected: (_) {
+                  _english.value = english;
+                  bind.mainSetLocalOption(key: _language, value: english ? 'en' : 'zh');
+                },
+              ),
+            for (final vertical in [false, true])
+              ChoiceChip(
+                label: Text(vertical ? (en ? 'Vertical' : '纵向') : (en ? 'Horizontal' : '横向')),
+                selected: _vertical.value == vertical,
+                onSelected: (_) {
+                  _vertical.value = vertical;
+                  bind.mainSetLocalOption(key: _layout, value: vertical ? 'vertical' : 'horizontal');
+                },
+              ),
+          ]),
+          Wrap(
+            spacing: 6,
+            children: (en ? _englishFields : androidQualityFields).entries.map((entry) {
                 return FilterChip(
                   label: Text(entry.value),
                   selected: selected.contains(entry.key),
@@ -175,8 +259,9 @@ class AndroidQualityMonitorSettings extends StatelessWidget {
                   },
                 );
               }).toList(),
-            ),
           ),
         ],
       );
+    },
+  );
 }

@@ -2711,7 +2711,11 @@ impl VideoHandler {
                     self.fail_counter = 0;
                 } else {
                     if self.fail_counter < usize::MAX {
-                        if self.first_frame && self.fail_counter < MAX_DECODE_FAIL_COUNTER {
+                        // 安卓切屏首帧可能只完成解码器初始化。H.265 沿用连续失败阈值。
+                        if self.first_frame
+                            && !(cfg!(target_os = "android") && format == CodecFormat::H265 && !self.record)
+                            && self.fail_counter < MAX_DECODE_FAIL_COUNTER
+                        {
                             log::error!("decode first frame failed");
                             self.fail_counter = MAX_DECODE_FAIL_COUNTER;
                         } else {
@@ -4072,6 +4076,16 @@ pub fn start_video_thread<F, T>(
                         if let Some(handler) = video_handler.as_mut() {
                             #[cfg(target_os = "android")]
                             {
+                                // 切屏重置后旧差分帧无法独立解码，不能用它判定新屏幕的能力。
+                                if handler.first_frame
+                                    && !surface.active
+                                    && format == CodecFormat::H265
+                                    && !handler.record
+                                    && !is_view_camera
+                                    && !android_video::key_frame(&vf)
+                                {
+                                    continue;
+                                }
                                 let previous = surface.active;
                                 let accepted = surface.submit(&vf, !handler.record && !is_view_camera);
                                 // Main10 帧只交给原生显示层。失败时等待重新协商后的普通关键帧。
@@ -4151,6 +4165,12 @@ pub fn start_video_thread<F, T>(
                             }
                         }
 
+                        // 首帧可能同时送往原生硬解和软件画布。辅助画布失败不能撤销硬解能力。
+                        #[cfg(target_os = "android")]
+                        if surface.active {
+                            continue;
+                        }
+
                         // check invalid decoders
                         let mut should_update_supported = false;
                         if let Some(handler) = video_handler.as_mut() {
@@ -4173,6 +4193,11 @@ pub fn start_video_thread<F, T>(
                         }
                     }
                     MediaData::Reset => {
+                        #[cfg(target_os = "android")]
+                        {
+                            // 切回已有显示器时需要新的关键帧，不能复用旧表面的接管状态。
+                            surface = android_video::SurfaceDecoder::new(session.get_id(), display);
+                        }
                         if let Some(handler) = video_handler.as_mut() {
                             handler.reset(None);
                         }

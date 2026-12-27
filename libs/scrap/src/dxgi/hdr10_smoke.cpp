@@ -15,6 +15,7 @@
 using Microsoft::WRL::ComPtr;
 #ifndef PD_CAPS_ONLY
 extern "C" void* pd_hdr_create(ID3D11Device*, IDXGIOutput*, uint32_t, uint32_t, uint32_t, uint32_t);
+extern "C" ID3D11Texture2D* pd_hdr_source(void*);
 extern "C" int pd_hdr_encode(void*, ID3D11Texture2D*, const uint8_t**, size_t*);
 extern "C" bool pd_hdr_bitrate(void*, uint32_t);
 extern "C" void pd_hdr_destroy(void*);
@@ -129,12 +130,18 @@ static int check_desktop(ID3D11Device* device, IDXGIOutput6* output, const DXGI_
     texture->GetDesc(&d);
     std::printf("Desktop %ux%u DXGI format=%u\n", d.Width, d.Height, d.Format);
     if (d.Format != DXGI_FORMAT_R16G16B16A16_FLOAT) return 23;
-    auto enc = pd_hdr_create(device, output, d.Width, d.Height, 18000, 60);
+    auto enc = pd_hdr_create(device, output, d.Width, d.Height, 18000, 120);
     if (!enc) return 24;
     const uint8_t* bytes = nullptr;
     size_t n = 0;
     auto start = std::chrono::steady_clock::now();
-    int key = pd_hdr_encode(enc, texture.Get(), &bytes, &n);
+    ComPtr<ID3D11Texture2D> input;
+    input.Attach(pd_hdr_source(enc));
+    ComPtr<ID3D11DeviceContext> ctx;
+    device->GetImmediateContext(&ctx);
+    ctx->CopyResource(input.Get(), texture.Get());
+    if (FAILED(dup->ReleaseFrame())) { pd_hdr_destroy(enc); return 25; }
+    int key = pd_hdr_encode(enc, input.Get(), &bytes, &n);
     auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start);
     bool nal[64]{};
     if (key == 1) inspect_nals(bytes, n, nal);
@@ -143,7 +150,6 @@ static int check_desktop(ID3D11Device* device, IDXGIOutput6* output, const DXGI_
     std::printf("First frame: %.2f ms, headers=%d\n", elapsed.count(), ok);
     texture.Reset();
     frame.Reset();
-    ok = SUCCEEDED(dup->ReleaseFrame()) && ok;
     bool rate = pd_hdr_bitrate(enc, 12000);
     bool repeat = pd_hdr_encode(enc, nullptr, &bytes, &n) == 0 && n > 0;
     std::printf("Bitrate change=%d, repeat after ReleaseFrame=%d\n", rate, repeat);

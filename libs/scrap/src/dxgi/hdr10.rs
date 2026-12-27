@@ -18,6 +18,7 @@ extern "C" {
         kbps: u32,
         fps: u32,
     ) -> *mut c_void;
+    fn pd_hdr_source(session: *mut c_void) -> *mut super::ID3D11Texture2D;
     fn pd_hdr_encode(
         session: *mut c_void,
         texture: *mut c_void,
@@ -68,7 +69,7 @@ impl Capturer {
             log::debug!("HDR10 capture or Main10 encoding unavailable");
             return None;
         }
-        self.keep_scrgb = true;
+        self.scrgb_input = Some(super::ComPtr(unsafe { pd_hdr_source(session) }));
         Some(Encoder {
             codec: Box::new(Main10 {
                 session,

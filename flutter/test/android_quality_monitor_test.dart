@@ -5,6 +5,32 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('英文与中文均区分低延迟请求和实际启用', () {
+    final info = <String, dynamic>{
+      'textureId': 1, 'lowLatencyRequested': true, 'lowLatencyAdvertised': false,
+    };
+    final data = QualityMonitorData()..receivedFps = '90';
+    expect(androidQualityLines(data, info, {'lowLatency'}),
+        ['低延迟 已请求（未确认）']);
+    expect(androidQualityLines(data, info, {'received', 'lowLatency'}, english: true),
+        ['Received 90 fps', 'Low latency Requested (unconfirmed)']);
+    expect(androidQualityLines(data, {}, {'output'}, english: true),
+        ['Software decoding']);
+  });
+
+  testWidgets('横向并排显示，纵向每行一个指标', (tester) async {
+    for (final vertical in [false, true]) {
+      await tester.pumpWidget(MaterialApp(home: Center(
+        child: AndroidQualityMonitorContent(
+          vertical: vertical, lines: const ['Received 120 fps', 'In 90 fps']),
+      )));
+      final a = tester.getTopLeft(find.text('Received 120 fps'));
+      final b = tester.getTopLeft(find.text('In 90 fps'));
+      expect(vertical ? b.dy > a.dy : b.dx > a.dx, isTrue);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   test('硬件数据按所选字段显示，软件回退保留基础数据', () {
     final data = QualityMonitorData()
       ..fps = '30'

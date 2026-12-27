@@ -60,6 +60,7 @@ pub struct Capturer {
     fastlane: bool,
     surface: ComPtr<IDXGISurface>,
     texture: ComPtr<ID3D11Texture2D>,
+    desktop_copy: Option<ComPtr<ID3D11Texture2D>>,
     width: usize,
     height: usize,
     rotated: Vec<u8>,
@@ -180,6 +181,7 @@ impl Capturer {
                 && desc.ModeDesc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT,
             surface: ComPtr(ptr::null_mut()),
             texture: ComPtr(ptr::null_mut()),
+            desktop_copy: None,
             width: display.width() as usize,
             height: display.height() as usize,
             display,
@@ -644,10 +646,29 @@ impl Capturer {
                 // 纹理由当前采集器持有至下次取帧，编码器同步校验格式并复制。
                 return Ok((self.texture.0 as *mut c_void, 0));
             }
+            // 视频服务用目标帧间隔作为超时。只为每秒约 90 帧及以上的会话提前归还。
+            let high_rate = (1..=11).contains(&timeout);
             if frame_desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
                 let converted = self.tonemap(self.texture.0, &frame_desc)?;
                 (*converted).AddRef();
                 self.texture = ComPtr(converted);
+                // 转换结果由采集器独立持有，编码期间可让桌面复制继续积累更新。
+                if high_rate {
+                    self.release_frame()?;
+                }
+            } else if high_rate
+                && frame_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
+                && frame_desc.Width as usize == self.width
+                && frame_desc.Height as usize == self.height
+                && matches!(
+                    self.display.rotation(),
+                    DXGI_MODE_ROTATION_IDENTITY | DXGI_MODE_ROTATION_UNSPECIFIED
+                )
+            {
+                if let Some(copy) = self.copy_desktop(frame_desc) {
+                    self.release_frame()?;
+                    return Ok((copy, 0));
+                }
             }
 
             let mut final_texture = self.texture.0 as *mut c_void;
@@ -730,6 +751,26 @@ impl Capturer {
             }
             Ok((final_texture, rotation))
         }
+    }
+
+    // 原始桌面纹理在归还后失效。复用与颜色转换目标相同的共享纹理，
+    // 创建失败时记住空指针，本次采集会话沿用原路径。
+    unsafe fn copy_desktop(&mut self, mut desc: D3D11_TEXTURE2D_DESC) -> Option<*mut c_void> {
+        if self.desktop_copy.is_none() {
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            desc.CPUAccessFlags = 0;
+            desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+            let mut target = ptr::null_mut();
+            let hr = (*self.device.0).CreateTexture2D(&desc, ptr::null(), &mut target);
+            if hr < 0 {
+                hbb_common::log::warn!("DXGI desktop copy unavailable: {hr:#x}");
+            }
+            self.desktop_copy = Some(ComPtr(target));
+        }
+        let copy = self.desktop_copy.as_ref().filter(|t| !t.is_null())?.0;
+        (*self.context.0).CopyResource(copy as _, self.texture.0 as _);
+        Some(copy as _)
     }
 
     fn release_frame(&mut self) -> io::Result<()> {

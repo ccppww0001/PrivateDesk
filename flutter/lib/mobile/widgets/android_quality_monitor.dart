@@ -7,6 +7,7 @@ import '../../models/platform_model.dart';
 const _option = 'privatedesk-android-quality-fields';
 
 const androidQualityFields = <String, String>{
+  'received': '网络接收',
   'input': '解码输入',
   'output': '硬解输出',
   'texture': '纹理取用',
@@ -26,7 +27,7 @@ const androidQualityFields = <String, String>{
   'first': '首帧复用',
 };
 
-const _defaults = {'input', 'output', 'texture', 'delay', 'decode'};
+const _defaults = {'received', 'input', 'output', 'texture', 'delay', 'decode'};
 
 Set<String> androidQualityParseFields(String value) {
   final saved = value.split(',').where(androidQualityFields.containsKey).toSet();
@@ -74,6 +75,7 @@ List<String> androidQualityLines(
             '${video['reason'] == null ? '' : ' · ${video['reason']}'}';
   }
   values.addAll({
+    'received': '接收 ${_value(data.receivedFps)} 帧/秒',
     'delay': '延迟 ${_value(data.delay)} 毫秒',
     'speed': '速度 ${_value(data.speed)}',
     'fps': '帧率 ${_value(data.fps)}',

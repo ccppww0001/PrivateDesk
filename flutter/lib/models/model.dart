@@ -3917,6 +3917,7 @@ class CursorModel with ChangeNotifier {
 class QualityMonitorData {
   String? speed;
   String? fps;
+  String? receivedFps;
   String? delay;
   String? targetBitrate;
   String? codecFormat;
@@ -3965,6 +3966,14 @@ class QualityMonitorModel with ChangeNotifier {
         final pi = parent.target?.ffiModel.pi;
         if (pi != null) {
           final currentDisplay = pi.currentDisplay;
+          // 延迟探测也会触发更新，只有定时统计带有速度值。
+          if (evt['received_fps'] is String && (evt['speed'] ?? '') != '') {
+            final received = jsonDecode(evt['received_fps']) as Map<String, dynamic>;
+            _data.receivedFps = currentDisplay == kAllDisplayValue
+                ? List.generate(pi.displays.length,
+                    (i) => received[i.toString()] ?? 0).join(' ')
+                : received[currentDisplay.toString()]?.toString();
+          }
           if (currentDisplay != kAllDisplayValue) {
             final fps2 = fps[currentDisplay.toString()];
             if (fps2 != null) {

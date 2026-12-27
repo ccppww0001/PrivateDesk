@@ -25,6 +25,18 @@ void main() {
     expect(software.any((line) => line.startsWith('输出')), isFalse);
   });
 
+  test('网络接收独立于解码输入和软件回退，保留原有选择', () {
+    final data = QualityMonitorData()..receivedFps = '120';
+    final video = <String, dynamic>{
+      'textureId': 1, 'submittedFrames': 88, 'statsMs': 1000,
+    };
+    expect(androidQualityLines(data, video, androidQualityParseFields('')),
+        containsAll(['接收 120 帧/秒', '输入 88 帧/秒']));
+    expect(androidQualityLines(data, {}, {'received'}), ['接收 120 帧/秒']);
+    expect(androidQualityLines(data, video, androidQualityParseFields('input')),
+        ['输入 88 帧/秒']);
+  });
+
   test('保存的显示项会过滤未选择的字段', () {
     final data = QualityMonitorData()..speed = '1 MB/s';
     expect(androidQualityLines(data, {}, androidQualityParseFields('speed')),

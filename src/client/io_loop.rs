@@ -414,6 +414,11 @@ impl<T: InvokeUiSession> Remote<T> {
                             self.video_threads.iter().for_each(|(_, v)| {
                                 *v.frame_count.write().unwrap() = 0;
                             });
+                            #[cfg(target_os = "android")]
+                            let received_fps = self.video_threads.iter_mut().map(|(&display, thread)| {
+                                let frames = std::mem::take(&mut thread.received_frames);
+                                (display, frames * 1000 / elapsed as u64)
+                            }).collect();
                             self.fps_control(direct, fps.clone(), &mut peer).await;
                             let chroma = self.chroma.read().unwrap().clone();
                             let chroma = match chroma {
@@ -430,6 +435,8 @@ impl<T: InvokeUiSession> Remote<T> {
                             self.handler.update_quality_status(QualityStatus {
                                 speed: Some(speed),
                                 fps,
+                                #[cfg(target_os = "android")]
+                                received_fps,
                                 chroma,
                                 codec_format,
                                 ..Default::default()
@@ -1746,6 +1753,11 @@ impl<T: InvokeUiSession> Remote<T> {
                     let Some(thread) = self.video_threads.get_mut(&display) else {
                         return true;
                     };
+                    // 在分流关键帧和普通帧之前统计完整消息，包含随后因队列满而丢弃的帧。
+                    #[cfg(target_os = "android")]
+                    {
+                        thread.received_frames += 1;
+                    }
                     if Self::contains_key_frame(&vf) {
                         thread
                             .video_sender
@@ -2931,6 +2943,8 @@ impl<T: InvokeUiSession> Remote<T> {
             video_sender,
             decode_fps: decode_fps.clone(),
             frame_count: frame_count.clone(),
+            #[cfg(target_os = "android")]
+            received_frames: 0,
             fps_control: Default::default(),
             discard_queue: discard_queue.clone(),
         };
@@ -3181,6 +3195,8 @@ struct VideoThread {
     video_sender: MediaSender,
     decode_fps: Arc<RwLock<Option<usize>>>,
     frame_count: Arc<RwLock<usize>>,
+    #[cfg(target_os = "android")]
+    received_frames: u64,
     discard_queue: Arc<RwLock<bool>>,
     fps_control: FpsControl,
 }
@@ -3271,6 +3287,8 @@ mod tests {
                 video_sender,
                 decode_fps: Arc::new(RwLock::new(Some(23))),
                 frame_count: Default::default(),
+                #[cfg(target_os = "android")]
+                received_frames: 0,
                 discard_queue: Default::default(),
                 fps_control: Default::default(),
             },

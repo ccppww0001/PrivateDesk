@@ -724,6 +724,11 @@ impl InvokeUiSession for FlutterHandler {
                     "fps",
                     &serde_json::ser::to_string(&status.fps).unwrap_or(NULL.to_owned()),
                 ),
+                #[cfg(target_os = "android")]
+                (
+                    "received_fps",
+                    &serde_json::ser::to_string(&status.received_fps).unwrap_or_default(),
+                ),
                 ("delay", &status.delay.map_or(NULL, |it| it.to_string())),
                 (
                     "target_bitrate",

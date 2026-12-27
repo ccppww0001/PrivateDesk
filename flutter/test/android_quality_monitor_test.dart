@@ -35,6 +35,23 @@ void main() {
         ['软件解码']);
   });
 
+  test('高动态范围显示表面不显示纹理取用帧率', () {
+    final lines = androidQualityLines(QualityMonitorData(), {
+      'textureId': 1,
+      'hdrSurface': true,
+      'textureFps': 0,
+    }, {'texture', 'hdr'});
+    expect(lines.first, '原生显示表面');
+    expect(lines.last, contains('10 位 4:2:0'));
+    expect(lines.last, contains('位深未报告'));
+    expect(lines.last, contains('等待渲染回调'));
+    final ordinary = androidQualityLines(QualityMonitorData(), {
+      'textureId': 1, 'displayHdr10': true, 'decoderHdr10': true,
+    }, {'hdr'});
+    expect(ordinary.single, contains('标准动态范围'));
+    expect(ordinary.single, isNot(contains('10 位')));
+  });
+
   testWidgets('浮层在窄屏显示且触摸穿透', (tester) async {
     var taps = 0;
     await tester.pumpWidget(MaterialApp(

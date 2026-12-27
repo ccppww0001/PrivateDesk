@@ -3911,6 +3911,11 @@ impl LoginConfigHandler {
             self.adapter_luid,
             &self.mark_unsupported,
         );
+        #[cfg(target_os = "android")]
+        let decoding = SupportedDecoding {
+            private_desk_hdr10: self.hdr10_ready() && decoding.ability_h265 > 0,
+            ..decoding
+        };
         let mut misc = Misc::new();
         misc.set_option(OptionMessage {
             supported_decoding: hbb_common::protobuf::MessageField::some(decoding),
@@ -3919,6 +3924,11 @@ impl LoginConfigHandler {
         let mut msg_out = Message::new();
         msg_out.set_misc(misc);
         msg_out
+    }
+
+    #[cfg(target_os = "android")]
+    fn hdr10_ready(&self) -> bool {
+        !self.record_state && scrap::android::ffi::hdr10_ready(&self.id)
     }
 
     pub fn restart_remote_device(&self) -> Message {
@@ -4064,6 +4074,10 @@ pub fn start_video_thread<F, T>(
                             {
                                 let previous = surface.active;
                                 let accepted = surface.submit(&vf, !handler.record && !is_view_camera);
+                                // Main10 帧只交给原生显示层。失败时等待重新协商后的普通关键帧。
+                                if vf.private_desk_hdr10 && !accepted {
+                                    continue;
+                                }
                                 if previous != accepted {
                                     // 切换后旧解码器的耗时不能继续限制新路径的请求帧率。
                                     *fps.write().unwrap() = None;
@@ -4084,7 +4098,7 @@ pub fn start_video_thread<F, T>(
                                     }
                                 }
                                 // 初次接管时同一关键帧也交给软件画布，避免再次要求远端重建编码器。
-                                if accepted && (previous || !handler.first_frame) {
+                                if accepted && (vf.private_desk_hdr10 || previous || !handler.first_frame) {
                                     // 只计入接收统计，实际解码输出由 Surface 侧独立统计。
                                     video_callback(display, &mut handler.rgb, std::ptr::null_mut(), false);
                                     continue;

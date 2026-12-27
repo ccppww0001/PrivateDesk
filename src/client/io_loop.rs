@@ -283,6 +283,8 @@ impl<T: InvokeUiSession> Remote<T> {
                 let mut status_timer =
                     crate::rustdesk_interval(time::interval(Duration::new(1, 0)));
                 let mut fps_instant = Instant::now();
+                #[cfg(target_os = "android")]
+                let mut hdr_advertised = false;
 
                 let _keep_it = client::hc_connection(feedback, rendezvous_server, token).await;
                 let mut last_recv_time = Instant::now();
@@ -349,6 +351,16 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         _ = status_timer.tick() => {
+                            #[cfg(target_os = "android")]
+                            if self.first_frame && self.handler.is_default() && self.peer_info.platform == "Windows" {
+                                // 沿用会话计时器，静止桌面上显示层失败也能触发重新协商。
+                                let lc = self.handler.lc.read().unwrap();
+                                let ready = lc.hdr10_ready();
+                                if ready != hdr_advertised {
+                                    self.handler.send(Data::Message(lc.update_supported_decodings()));
+                                    hdr_advertised = ready;
+                                }
+                            }
                             if self.handler.is_restarting_remote_device()
                                 && last_recv_time.elapsed() >= RESTART_REMOTE_DEVICE_NO_DATA_TIMEOUT
                             {

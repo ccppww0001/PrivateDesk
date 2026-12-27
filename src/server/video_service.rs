@@ -694,6 +694,18 @@ fn run(vs: VideoService) -> ResultType<()> {
             )?
         }
     };
+    #[cfg(all(windows, feature = "vram"))]
+    let hdr_requested = Encoder::hdr10_requested();
+    #[cfg(all(windows, feature = "vram"))]
+    if hdr_requested && codec_format == CodecFormat::H265 && encoder.input_texture()
+        && vs.source.is_monitor() && !client_record && !record_incoming
+    {
+        // 先保留已可用的普通编码器，只有显示器和十位编码会话都就绪才替换。
+        let fps = (1.0 / spf.as_secs_f64()).round().clamp(1.0, 240.0) as u32;
+        if let Some(hdr) = c.try_hdr10(quality, fps) {
+            encoder = hdr;
+        }
+    }
     #[cfg(feature = "vram")]
     c.set_output_texture(encoder.input_texture());
     #[cfg(target_os = "android")]
@@ -775,6 +787,10 @@ fn run(vs: VideoService) -> ResultType<()> {
                 let _ = try_broadcast_display_changed(&sp, display_idx, &c, true);
             }
             log::info!("switch to refresh");
+            bail!("SWITCH");
+        }
+        #[cfg(all(windows, feature = "vram"))]
+        if hdr_requested != Encoder::hdr10_requested() {
             bail!("SWITCH");
         }
         if codec_format != Encoder::negotiated_codec() {

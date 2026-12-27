@@ -24,6 +24,7 @@ lazy_static! {
     static ref MAIN_SERVICE_CTX: RwLock<Option<GlobalRef>> = RwLock::new(None); // MainService -> video service / audio service / info
     static ref APPLICATION_CONTEXT: RwLock<Option<GlobalRef>> = RwLock::new(None);
     static ref PRIVATE_DESK_DECODER: RwLock<Option<GlobalRef>> = RwLock::new(None);
+    static ref HDR_PEER: RwLock<Option<String>> = RwLock::new(None);
     static ref VIDEO_RAW: Mutex<FrameRaw> = Mutex::new(FrameRaw::new("video", MAX_VIDEO_FRAME_TIMEOUT));
     static ref AUDIO_RAW: Mutex<FrameRaw> = Mutex::new(FrameRaw::new("audio", MAX_AUDIO_FRAME_TIMEOUT));
     static ref NDK_CONTEXT_INITED: Mutex<bool> = Default::default();
@@ -262,6 +263,38 @@ pub fn clear_codec_info() {
     *MEDIA_CODEC_INFOS.write().unwrap() = None;
 }
 
+// Android 只有一个前台远控画布。页面退出或原生显示失败时撤销该对端的能力。
+#[no_mangle]
+pub extern "system" fn Java_ffi_FFI_setPrivateDeskHdrCapability(
+    mut env: JNIEnv,
+    _class: JClass,
+    peer: JString,
+    supported: jboolean,
+) {
+    match env.get_string(&peer) {
+        Ok(value) => {
+            let id: String = value.into();
+            if supported != 0 && !id.is_empty() {
+                *HDR_PEER.write().unwrap() = Some(id);
+            } else {
+                disable_hdr10(&id);
+            }
+        }
+        Err(e) => log::warn!("HDR peer: {e}"),
+    };
+}
+
+pub fn hdr10_ready(peer: &str) -> bool {
+    HDR_PEER.read().unwrap().as_deref() == Some(peer)
+}
+
+pub fn disable_hdr10(peer: &str) {
+    let mut active = HDR_PEER.write().unwrap();
+    if active.as_deref() == Some(peer) {
+        *active = None;
+    }
+}
+
 // 由活动页面注册实例，避免在原生线程上按包名查找应用类。
 #[no_mangle]
 pub extern "system" fn Java_ffi_FFI_setPrivateDeskDecoder(
@@ -270,6 +303,7 @@ pub extern "system" fn Java_ffi_FFI_setPrivateDeskDecoder(
     decoder: JObject,
 ) {
     *PRIVATE_DESK_DECODER.write().unwrap() = if decoder.is_null() {
+        HDR_PEER.write().unwrap().take();
         None
     } else {
         match env.new_global_ref(decoder) {

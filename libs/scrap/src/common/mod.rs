@@ -40,6 +40,8 @@ cfg_if! {
 
 pub mod codec;
 pub mod convert;
+#[cfg(any(test, target_os = "android", all(windows, feature = "vram")))]
+pub mod hdr10_stream;
 #[cfg(feature = "hwcodec")]
 pub mod hwcodec;
 #[cfg(feature = "mediacodec")]
@@ -144,6 +146,11 @@ pub trait TraitCapturer {
 
     #[cfg(feature = "vram")]
     fn set_output_texture(&mut self, texture: bool);
+
+    #[cfg(all(windows, feature = "vram"))]
+    fn try_hdr10(&mut self, _quality: f32, _fps: u32) -> Option<codec::Encoder> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

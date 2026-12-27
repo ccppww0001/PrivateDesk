@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
@@ -1505,10 +1506,19 @@ class _AndroidVideo {
       await bind.sessionRefresh(sessionId: gFFI.sessionId, display: event['display'] as int);
       return;
     }
+    if (call.method == 'prepareHdrSurface') {
+      info.value = {...info.value, 'hdrPending': true};
+      return;
+    }
+    if (call.method == 'removeHdrSurface') {
+      info.value = {...info.value, 'hdrPending': false};
+      return;
+    }
     if (call.method != 'onVideo') return;
     final oldTexture = info.value['textureId'] as int? ?? -1;
     final texture = event['textureId'] as int? ?? -1;
-    info.value = event;
+    info.value = {...event, 'hdrPending': event['reason'] == null &&
+        (info.value['hdrPending'] == true || event['hdrSurface'] == true)};
     if (texture < 0 && (oldTexture >= 0 || event['reason'] != null)) {
       // 失败通知可能重复，回退时只请求一次软件关键帧。
       if (!_fallbackRequested) {
@@ -1561,14 +1571,31 @@ class ImagePaint extends StatelessWidget {
         builder: (context, info, _) {
           final textureId = info['textureId'] as int? ?? -1;
           final image = m.image;
-          if (textureId >= 0 && image != null) {
+          final hdr = info['hdrPending'] == true;
+          if (image != null && (textureId >= 0 || hdr)) {
             return Stack(children: [
               Positioned(
                 left: (c.x / s).toInt() * s,
                 top: ((c.y + adjust) / s).toInt() * s,
                 width: image.width * s,
                 height: image.height * s,
-                child: Texture(textureId: textureId),
+                // 强制原生混合合成，避免 SurfaceView 再经过 Flutter 纹理。
+                child: !hdr ? Texture(textureId: textureId) : IgnorePointer(child: PlatformViewLink(
+                    viewType: 'private_desk/hdr_surface',
+                    surfaceFactory: (context, controller) => AndroidViewSurface(
+                      controller: controller as AndroidViewController,
+                      gestureRecognizers: const {},
+                      hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                    ),
+                    onCreatePlatformView: (params) =>
+                        PlatformViewsService.initExpensiveAndroidView(
+                          id: params.id,
+                          viewType: 'private_desk/hdr_surface',
+                          layoutDirection: TextDirection.ltr,
+                        )
+                          ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+                          ..create(),
+                  )),
               ),
             ]);
           }

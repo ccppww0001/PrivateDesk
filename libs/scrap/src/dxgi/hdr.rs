@@ -19,12 +19,8 @@
 //! SDR white level applies. IDXGIOutput6 tells the two apart, and for a
 //! non-HDR output the pass only applies the scRGB -> sRGB transfer.
 //!
-//! The conversion is automatic and stays on the controlled side on purpose:
-//! the controller renders through Flutter external textures, which are 8-bit
-//! on every desktop platform, so there is nothing to gain from sending HDR.
-//! Real HDR pass-through, if the renderer ever supports it, should follow the
-//! Sunshine/Moonlight pattern instead: an `hdr` capability bit advertised by
-//! the controller behind an explicit user toggle, negotiated like i444.
+//! 普通会话继续使用此转换。已协商的 Android HDR10 会话在 get_texture
+//! 中提前取走浮点纹理，由同目录的 hdr10 模块转换和编码。
 
 use super::ComPtr;
 use hbb_common::log;

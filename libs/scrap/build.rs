@@ -244,7 +244,21 @@ fn main() {
     env::remove_var("CARGO_CFG_TARGET_FEATURE");
     env::set_var("CARGO_CFG_TARGET_FEATURE", "crt-static");
 
-    find_package("libyuv");
+    let includes = find_package("libyuv");
+    if target_os == "windows" && cfg!(feature = "vram") {
+        // 与现有 FFmpeg 共用 vcpkg 的 ffnvcodec 头文件，驱动只在协商成功后加载。
+        let source = "src/dxgi/hdr10.cpp";
+        cc::Build::new()
+            .cpp(true)
+            .std("c++17")
+            .flag_if_supported("/EHsc")
+            .flag_if_supported("/utf-8")
+            .includes(includes)
+            .file(source)
+            .compile("private_desk_hdr10");
+        println!("cargo:rustc-link-lib=d3dcompiler");
+        println!("cargo:rerun-if-changed={source}");
+    }
     gen_vcpkg_package("libvpx", "vpx_ffi.h", "vpx_ffi.rs", "^[vV].*");
     gen_vcpkg_package("aom", "aom_ffi.h", "aom_ffi.rs", "^(aom|AOM|OBU|AV1).*");
     gen_vcpkg_package("libyuv", "yuv_ffi.h", "yuv_ffi.rs", ".*");

@@ -74,6 +74,11 @@ impl TraitCapturer for Capturer {
     fn set_output_texture(&mut self, texture: bool) {
         self.inner.set_output_texture(texture);
     }
+
+    #[cfg(feature = "vram")]
+    fn try_hdr10(&mut self, quality: f32, fps: u32) -> Option<crate::codec::Encoder> {
+        self.inner.try_hdr10(quality, fps)
+    }
 }
 
 pub struct PixelBuffer<'a> {

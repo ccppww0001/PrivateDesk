@@ -131,6 +131,20 @@ pub enum EncodingUpdate {
 }
 
 impl Encoder {
+    #[cfg(all(windows, feature = "vram"))]
+    pub fn hdr10_requested() -> bool {
+        // 同一编码流由所有观看者共享，旧客户端和未就绪的显示层都保持普通画面。
+        let peers = PEER_DECODINGS.lock().unwrap();
+        !peers.is_empty() && peers.values().all(|p| p.private_desk_hdr10 && p.ability_h265 > 0)
+    }
+
+    #[cfg(all(windows, feature = "vram"))]
+    pub(crate) fn fallback_hdr10() {
+        for peer in PEER_DECODINGS.lock().unwrap().values_mut() {
+            peer.private_desk_hdr10 = false;
+        }
+    }
+
     pub fn new(config: EncoderCfg, i444: bool) -> ResultType<Encoder> {
         log::info!("new encoder: {config:?}, i444: {i444}");
         match config {

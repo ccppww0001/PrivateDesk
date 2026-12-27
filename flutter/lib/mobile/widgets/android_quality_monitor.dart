@@ -19,6 +19,7 @@ const androidQualityFields = <String, String>{
   'chroma': '色度',
   'refresh': '刷新率',
   'decoder': '解码器',
+  'hdr': '高动态范围',
   'lowLatency': '低延迟',
   'waits': '队列等待',
   'resyncs': '重新同步',
@@ -41,6 +42,7 @@ String _value(Object? value) => value == null ? '-' : '$value';
 List<String> androidQualityLines(
     QualityMonitorData data, Map<String, dynamic> video, Set<String> fields) {
   final hardware = (video['textureId'] as int? ?? -1) >= 0;
+  final hdr = hardware && video['hdrSurface'] == true;
   final values = <String, String>{};
   if (hardware) {
     final frames = video['submittedFrames'];
@@ -51,7 +53,7 @@ List<String> androidQualityLines(
     values.addAll({
       'input': '输入 $input 帧/秒',
       'output': '输出 ${_value(video['fps'])} 帧/秒',
-      'texture': '纹理 ${_value(video['textureFps'])} 帧/秒',
+      'texture': hdr ? '原生显示表面' : '纹理 ${_value(video['textureFps'])} 帧/秒',
       'decode': '解码 ${video['decodeMs'] is num ? (video['decodeMs'] as num).toStringAsFixed(2) : '-'} 毫秒',
       'refresh': '刷新 ${_value(video['refreshHz'])} 赫兹',
       'decoder': '解码器 ${_value(video['decoder'])}',
@@ -61,13 +63,23 @@ List<String> androidQualityLines(
       'first': video['reused'] == true ? '首帧已复用' : '首帧已重取',
     });
   }
+  if (fields.contains('hdr')) {
+    final capability = '屏幕${video['displayHdr10'] == true ? '支持' : '未确认'} HDR10，'
+        '解码器${video['decoderHdr10'] == true ? '支持' : '未确认'} HDR10';
+    values['hdr'] = hdr
+        ? '$capability\n码流 HEVC Main 10 · 10 位 4:2:0 · 主显示器元数据已验证'
+            '\n解码输出 BT.2020 · PQ · 有限范围 · ${video['hdrOutputFormat'] ?? '位深未报告'}'
+            '\n静态元数据${video['hdrMetadata'] == true ? '已报告' : '未报告'} · SurfaceView ${video['hdrRendered'] == true ? '已收到渲染回调' : '等待渲染回调'}'
+        : '$capability\n${video['hdrPending'] == true ? '正在准备原生显示表面' : '标准动态范围'}'
+            '${video['reason'] == null ? '' : ' · ${video['reason']}'}';
+  }
   values.addAll({
     'delay': '延迟 ${_value(data.delay)} 毫秒',
     'speed': '速度 ${_value(data.speed)}',
     'fps': '帧率 ${_value(data.fps)}',
     'bitrate': '目标码率 ${_value(data.targetBitrate)} 千比特/秒',
     'codec': '编码 ${_value(data.codecFormat)}',
-    'chroma': '色度 ${_value(data.chroma)}',
+    'chroma': hdr ? '色度 4:2:0' : '色度 ${_value(data.chroma)}',
   });
   final result = androidQualityFields.keys
       .where((key) => fields.contains(key) && values.containsKey(key))

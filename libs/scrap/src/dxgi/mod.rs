@@ -2,6 +2,8 @@ use std::{io, mem, ptr, slice};
 pub mod gdi;
 pub use gdi::CapturerGDI;
 pub mod hdr;
+#[cfg(feature = "vram")]
+mod hdr10;
 pub mod mag;
 
 use winapi::{
@@ -69,6 +71,8 @@ pub struct Capturer {
     rotate: Rotate,
     frame_state: FrameState,
     hdr: Option<hdr::HdrToSdr>,
+    #[cfg(feature = "vram")]
+    keep_scrgb: bool,
 }
 
 impl Capturer {
@@ -188,6 +192,8 @@ impl Capturer {
             rotate,
             frame_state: FrameState::Idle,
             hdr: None,
+            #[cfg(feature = "vram")]
+            keep_scrgb: false,
         })
     }
 
@@ -633,6 +639,11 @@ impl Capturer {
 
             let mut frame_desc: D3D11_TEXTURE2D_DESC = mem::zeroed();
             (*self.texture.0).GetDesc(&mut frame_desc);
+            #[cfg(feature = "vram")]
+            if self.keep_scrgb {
+                // 纹理由当前采集器持有至下次取帧，编码器同步校验格式并复制。
+                return Ok((self.texture.0 as *mut c_void, 0));
+            }
             if frame_desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
                 let converted = self.tonemap(self.texture.0, &frame_desc)?;
                 (*converted).AddRef();

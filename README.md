@@ -1,182 +1,52 @@
-<p align="center">
-  <img src="res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>
-  <a href="#raw-steps-to-build">Build</a> •
-  <a href="#how-to-build-with-docker">Docker</a> •
-  <a href="#file-structure">Structure</a> •
-  <a href="#screenshots">Screenshots</a><br>
-  [<a href="docs/README-UA.md">Українська</a>] | [<a href="docs/README-CS.md">česky</a>] | [<a href="docs/README-ZH.md">中文</a>] | [<a href="docs/README-HU.md">Magyar</a>] | [<a href="docs/README-ES.md">Español</a>] | [<a href="docs/README-FA.md">فارسی</a>] | [<a href="docs/README-FR.md">Français</a>] | [<a href="docs/README-DE.md">Deutsch</a>] | [<a href="docs/README-PL.md">Polski</a>] | [<a href="docs/README-ID.md">Indonesian</a>] | [<a href="docs/README-FI.md">Suomi</a>] | [<a href="docs/README-ML.md">മലയാളം</a>] | [<a href="docs/README-JP.md">日本語</a>] | [<a href="docs/README-NL.md">Nederlands</a>] | [<a href="docs/README-IT.md">Italiano</a>] | [<a href="docs/README-RU.md">Русский</a>] | [<a href="docs/README-PTPT.md">Português (Portugal)</a>] | [<a href="docs/README-PTBR.md">Português (Brasil)</a>] | [<a href="docs/README-EO.md">Esperanto</a>] | [<a href="docs/README-KR.md">한국어</a>] | [<a href="docs/README-AR.md">العربي</a>] | [<a href="docs/README-VN.md">Tiếng Việt</a>] | [<a href="docs/README-DA.md">Dansk</a>] | [<a href="docs/README-GR.md">Ελληνικά</a>] | [<a href="docs/README-TR.md">Türkçe</a>] | [<a href="docs/README-NO.md">Norsk</a>] | [<a href="docs/README-RO.md">Română</a>] | [<a href="docs/README-KA.md">ქართული</a>]<br>
-  <b>We need your help to translate this README, <a href="https://github.com/rustdesk/rustdesk/tree/master/src/lang">RustDesk UI</a> and <a href="https://github.com/rustdesk/doc.rustdesk.com">RustDesk Doc</a> to your native language</b>
-</p>
+# PrivateDesk
 
-> [!Caution]
-> **Misuse Disclaimer:** <br>
-> The developers of RustDesk do not condone or support any unethical or illegal use of this software. Misuse, such as unauthorized access, control or invasion of privacy, is strictly against our guidelines. The authors are not responsible for any misuse of the application.
+PrivateDesk 是基于 [RustDesk](https://github.com/rustdesk/rustdesk) 的独立修改版，重点优化用安卓手机、平板远程操作 Windows 电脑的体验。主要改动涵盖高帧率桌面采集、天玑 9300 硬件解码、HDR10 高动态范围视频传输和移动端触控。
 
+[下载最新版本](https://github.com/ccppww0001/PrivateDesk/releases/latest) · [查看版本记录](https://github.com/ccppww0001/PrivateDesk/releases) · [报告问题](https://github.com/ccppww0001/PrivateDesk/issues)
 
-Chat with us: [Discord](https://discord.gg/nDceKgxnkV) | [Twitter](https://twitter.com/rustdesk) | [Reddit](https://www.reddit.com/r/rustdesk) | [YouTube](https://www.youtube.com/@rustdesk)
+## 下载与安装
 
-[![RustDesk Server Pro](https://img.shields.io/badge/RustDesk%20Server%20Pro-Advanced%20Features-blue)](https://rustdesk.com/pricing.html)
+建议同时更新电脑和安卓设备。PrivateDesk 使用独立的发布版本号，0.91 的应用内版本仍显示上游 RustDesk 1.5.5。
 
-Yet another remote desktop solution, written in Rust. Works out of the box with no configuration required. You have full control of your data, with no concerns about security. You can use our rendezvous/relay server, [set up your own](https://rustdesk.com/server), or [write your own rendezvous/relay server](https://github.com/rustdesk/rustdesk-server-demo).
+| 使用场景 | 选择的文件 | 安装方式 |
+| --- | --- | --- |
+| Windows 电脑长期作为被控端 | Windows x64 安装版，文件名以 `install.exe` 结尾 | 在电脑本地运行安装程序，更新后台服务。更新期间远程连接可能中断 |
+| Windows 电脑临时试用 | Windows x64 压缩包 | 完整解压后运行 `rustdesk.exe`。如果电脑已安装旧版服务，连接仍可能由旧服务处理 |
+| 安卓手机或平板 | Android arm64 安装包 | 下载 `.apk` 文件安装。0.91 沿用 0.9 的签名，可直接覆盖安装同签名版本 |
 
-![image](https://user-images.githubusercontent.com/71636191/171661982-430285f0-2e12-4b1d-9957-4a58e375304d.png)
+Windows 安装程序未进行商业代码签名。可用 PowerShell 的 `Get-FileHash` 计算下载文件的 SHA-256 校验值，与发布页的 `SHA256SUMS.txt` 对照。
 
-RustDesk welcomes contribution from everyone. See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for help getting started.
+## 开启 HDR10 和切换显示器
 
-[**FAQ**](https://github.com/rustdesk/rustdesk/wiki/FAQ)
+1. 在 Windows 显示设置中选中支持高动态范围的显示器，打开“使用 HDR”。
+2. 在安卓远程会话的画质菜单中开启“硬件低延迟解码”和“允许 HDR10 高动态范围”，编码选择“自动”或“H.265”。手机和平板分别保存各自的偏好。
+3. 打开“显示质量监测”，在“质量监测显示项”中勾选“高动态范围”“编码格式”和“解码器”。切换显示器后，客户端会先恢复普通视频，再根据新屏幕和设备能力重新协商 HDR10。
 
-[**BINARY DOWNLOAD**](https://github.com/rustdesk/rustdesk/releases)
+**如何确认正在传输十位视频？** 查看监测中的十位码流信息。仅显示“已请求 HDR10”时，当前仍在传输标准动态范围视频。`4:2:0` 描述色度采样方式，八位和十位视频都可以使用它。切到普通屏幕后继续使用八位 H.265 属于正常情况。
 
-[**NIGHTLY BUILD**](https://github.com/rustdesk/rustdesk/releases/tag/nightly)
+多个观看端共享视频编码。排查 HDR10 时，建议先只连接一台支持十位硬件解码和高动态范围显示的设备。更多条件见 [HDR10 传输与验证](docs/PrivateDesk-HDR10.md)。
 
-[<img src="https://f-droid.org/badge/get-it-on.png"
-    alt="Get it on F-Droid"
-    height="80">](https://f-droid.org/en/packages/com.carriez.flutter_hbb)
-[<img src="https://flathub.org/api/badge?svg&locale=en"
-    alt="Get it on Flathub"
-    height="80">](https://flathub.org/apps/com.rustdesk.RustDesk)
+## 用质量监测定位卡顿
 
-## Dependencies
+在“质量监测显示项”中选择中文或英文、横向或纵向排列。排查帧率时，先保留“网络接收”“解码输入”“解码输出”和“解码器”，在电脑上持续滚动页面或播放高帧率内容，观察同一时段的数据。
 
-Desktop versions use Flutter or Sciter (deprecated) for GUI. This tutorial is for Sciter only, since it is easier and more friendly to start. Check out our [CI](https://github.com/rustdesk/rustdesk/blob/master/.github/workflows/flutter-build.yml) for building the Flutter version.
+| 观察结果 | 建议检查 |
+| --- | --- |
+| 网络接收和解码输入都在每秒 90 帧左右，目标为每秒 120 帧 | 先核对电脑显示器刷新率和画面更新频率，再对照 Windows 采集、编码和发送帧率。若发送明显高于接收，再检查网络 |
+| 网络接收持续高于解码输入 | 检查安卓端解码队列是否积压，尤其留意切屏或重连后的变化 |
+| 解码输入持续高于解码输出 | 查看当前解码器名称、硬件解码状态和解码耗时 |
+| 低延迟显示“已请求（未确认）” | 客户端已提交低延迟请求，设备未明确报告是否生效。可用外部录像测量从操作到画面响应的时间 |
 
-Please download Sciter dynamic library yourself.
+目标帧率是上限。静止桌面的更新次数通常较少，判断高帧率表现时应使用持续变化的画面。反馈问题时请附上两端版本、设备型号、屏幕分辨率与刷新率、网络类型，以及切屏前后的监测截图。请遮挡设备识别码、密码和其他隐私信息。
 
-[Windows](https://raw.githubusercontent.com/c-smile/sciter-sdk/master/bin.win/x64/sciter.dll) |
-[Linux](https://raw.githubusercontent.com/c-smile/sciter-sdk/master/bin.lnx/x64/libsciter-gtk.so) |
-[macOS](https://raw.githubusercontent.com/c-smile/sciter-sdk/master/bin.osx/libsciter.dylib)
+## 版本变化
 
-## Raw Steps to build
+- **[0.91](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.91)** 优化原生 HDR10 十位桌面采集，减少切屏时误回退到 H.264 的情况。新增切屏后重新协商 HDR10、按安卓设备保存高动态范围开关，以及双语和横竖排列的质量监测。
+- **[0.9](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.9)** 优化普通桌面和高动态范围转标准动态范围时的采集，增加安卓网络接收帧率监测，保留 HDR10 传输与天玑 9300 硬件解码适配。
 
-- Prepare your Rust development env and C++ build env
+## 开发与许可
 
-- Install [vcpkg](https://github.com/microsoft/vcpkg), and set `VCPKG_ROOT` env variable correctly
+- 构建流程参见 [Windows x64](.github/workflows/privatedesk-windows.yml) 和 [Android arm64](.github/workflows/privatedesk-android.yml)。
+- 实现说明参见 [Windows 视频调度](docs/PrivateDesk-Windows-视频调度.md)、[安卓触控需求](docs/PrivateDesk-Android-触控需求.md) 和 [上游中文文档](docs/README-ZH.md)。
 
-  - Windows: vcpkg install libvpx:x64-windows-static libyuv:x64-windows-static opus:x64-windows-static aom:x64-windows-static
-  - Linux/macOS: vcpkg install libvpx libyuv opus aom
-
-- run `cargo run`
-
-## [Build](https://rustdesk.com/docs/en/dev/build/)
-
-## How to Build on Linux
-
-### Ubuntu 18 (Debian 10)
-
-```sh
-sudo apt install -y zip g++ gcc git curl wget nasm yasm libgtk-3-dev clang libxcb-randr0-dev libxdo-dev \
-        libxfixes-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev libpulse-dev cmake make \
-        libclang-dev ninja-build libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-```
-
-### openSUSE Tumbleweed
-
-```sh
-sudo zypper install gcc-c++ git curl wget nasm yasm gcc gtk3-devel clang libxcb-devel libXfixes-devel cmake alsa-lib-devel gstreamer-devel gstreamer-plugins-base-devel xdotool-devel
-```
-
-### Fedora 28 (CentOS 8)
-
-```sh
-sudo yum -y install gcc-c++ git curl wget nasm yasm gcc gtk3-devel clang libxcb-devel libxdo-devel libXfixes-devel pulseaudio-libs-devel cmake alsa-lib-devel gstreamer1-devel gstreamer1-plugins-base-devel
-```
-
-### Arch (Manjaro)
-
-```sh
-sudo pacman -Syu --needed unzip git cmake gcc curl wget yasm nasm zip make pkg-config clang gtk3 xdotool libxcb libxfixes alsa-lib pipewire
-```
-
-### Install vcpkg
-
-```sh
-git clone https://github.com/microsoft/vcpkg
-cd vcpkg
-git checkout 2023.04.15
-cd ..
-vcpkg/bootstrap-vcpkg.sh
-export VCPKG_ROOT=$HOME/vcpkg
-vcpkg/vcpkg install libvpx libyuv opus aom
-```
-
-### Fix libvpx (For Fedora)
-
-```sh
-cd vcpkg/buildtrees/libvpx/src
-cd *
-./configure
-sed -i 's/CFLAGS+=-I/CFLAGS+=-fPIC -I/g' Makefile
-sed -i 's/CXXFLAGS+=-I/CXXFLAGS+=-fPIC -I/g' Makefile
-make
-cp libvpx.a $HOME/vcpkg/installed/x64-linux/lib/
-cd
-```
-
-### Build
-
-```sh
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source $HOME/.cargo/env
-git clone --recurse-submodules https://github.com/rustdesk/rustdesk
-cd rustdesk
-mkdir -p target/debug
-wget https://raw.githubusercontent.com/c-smile/sciter-sdk/master/bin.lnx/x64/libsciter-gtk.so
-mv libsciter-gtk.so target/debug
-VCPKG_ROOT=$HOME/vcpkg cargo run
-```
-
-## How to build with Docker
-
-Begin by cloning the repository and building the Docker container:
-
-```sh
-git clone https://github.com/rustdesk/rustdesk
-cd rustdesk
-git submodule update --init --recursive
-docker build -t "rustdesk-builder" .
-```
-
-Then, each time you need to build the application, run the following command:
-
-```sh
-docker run --rm -it -v $PWD:/home/user/rustdesk -v rustdesk-git-cache:/home/user/.cargo/git -v rustdesk-registry-cache:/home/user/.cargo/registry -e PUID="$(id -u)" -e PGID="$(id -g)" rustdesk-builder
-```
-
-Note that the first build may take longer before dependencies are cached, subsequent builds will be faster. Additionally, if you need to specify different arguments to the build command, you may do so at the end of the command in the `<OPTIONAL-ARGS>` position. For instance, if you wanted to build an optimized release version, you would run the command above followed by `--release`. The resulting executable will be available in the target folder on your system, and can be run with:
-
-```sh
-target/debug/rustdesk
-```
-
-Or, if you're running a release executable:
-
-```sh
-target/release/rustdesk
-```
-
-Please ensure that you run these commands from the root of the RustDesk repository, or the application may not find the required resources. Also note that other cargo subcommands such as `install` or `run` are not currently supported via this method as they would install or run the program inside the container instead of the host.
-
-## File Structure
-
-- **[libs/hbb_common](https://github.com/rustdesk/hbb_common)**: config, tcp/udp wrapper, and some other utility functions shared with the server
-- **[libs/base](https://github.com/rustdesk/rustdesk/tree/master/libs/base)**: protobuf, fs functions for file transfer, keyboard and platform code used only by this app
-- **[libs/scrap](https://github.com/rustdesk/rustdesk/tree/master/libs/scrap)**: screen capture and video codecs
-- **[libs/enigo](https://github.com/rustdesk/rustdesk/tree/master/libs/enigo)**: platform specific keyboard/mouse control
-- **[libs/clipboard](https://github.com/rustdesk/rustdesk/tree/master/libs/clipboard)**: file copy and paste implementation for Windows, Linux, macOS.
-- **[src/ui](https://github.com/rustdesk/rustdesk/tree/master/src/ui)**: obsolete Sciter UI (deprecated)
-- **[src/server](https://github.com/rustdesk/rustdesk/tree/master/src/server)**: audio/clipboard/input/video services, and network connections
-- **[src/client.rs](https://github.com/rustdesk/rustdesk/tree/master/src/client.rs)**: start a peer connection
-- **[src/rendezvous_mediator.rs](https://github.com/rustdesk/rustdesk/tree/master/src/rendezvous_mediator.rs)**: Communicate with [rustdesk-server](https://github.com/rustdesk/rustdesk-server), wait for remote direct (TCP hole punching) or relayed connection
-- **[src/platform](https://github.com/rustdesk/rustdesk/tree/master/src/platform)**: platform specific code
-- **[flutter](https://github.com/rustdesk/rustdesk/tree/master/flutter)**: Flutter code for desktop and mobile
-
-## Screenshots
-
-![Connection Manager](https://github.com/rustdesk/rustdesk/assets/28412477/db82d4e7-c4bc-4823-8e6f-6af7eadf7651)
-
-![Connected to a Windows PC](https://github.com/rustdesk/rustdesk/assets/28412477/9baa91e9-3362-4d06-aa1a-7518edcbd7ea)
-
-![File Transfer](https://github.com/rustdesk/rustdesk/assets/28412477/39511ad3-aa9a-4f8c-8947-1cce286a46ad)
-
-![TCP Tunneling](https://github.com/rustdesk/rustdesk/assets/28412477/78e8708f-e87e-4570-8373-1360033ea6c5)
-
+感谢 RustDesk 项目及其贡献者。PrivateDesk 由社区独立维护，沿用 [GNU Affero 通用公共许可证第三版](LICENCE)。请仅在获得授权的设备上使用远程控制功能。

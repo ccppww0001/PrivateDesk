@@ -1,0 +1,13 @@
+title = "PrivateDesk"
+
+[extend]
+useDefault = true
+
+# 仅忽略上游随源码公开的连接示例和单元测试常量。其他行和其他值照常检测。
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['^src[/\\](lang[/\\][^/\\]+\.rs|custom_server\.rs)$']
+regexTarget = "secret"
+regexes = ['^5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=?(\.(Als)?)?$', '^Zm9vYmFyLiwyCg={0,2}(\.exe)?$']

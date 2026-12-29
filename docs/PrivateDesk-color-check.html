@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrivateDesk · 桌面色彩与刷新对照</title>
+<style>
+* {box-sizing:border-box}
+body {margin:auto;max-width:1500px;padding:3vw;background:#16181d;color:#f2f3f5;font:17px/1.55 "Microsoft YaHei",sans-serif}
+h1 {font-size:26px;margin:0 0 12px} h2 {font-size:18px;margin:22px 0 8px}
+button {padding:8px 16px;border:1px solid #87909f;border-radius:6px;color:inherit;background:#292d34;font:inherit;cursor:pointer}
+button:hover,button:focus {background:#414754}
+.row {display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+canvas {width:100%;display:block;background:#000}
+.sample {background:#f5f5f5;color:#111;padding:14px}
+.sample span {color:#000080} .sample b {color:#6000a0}
+</style>
+<h1>桌面色彩与刷新对照</h1>
+<div class="row"><button id="one">移动一个物理像素</button><button id="run">开始移动白窗</button><button id="clear">移走白窗</button><button id="full">全屏</button></div>
+<h2>深蓝 #000080 与紫色 #6000A0</h2>
+<canvas id="blue" style="height:145px"></canvas>
+<p>点击单像素移动，分别观察大色块中心、交界处和右侧细线。中心稳定而边缘变色时，重点检查色度采样和缩放。</p>
+<div class="sample">
+<div style="font-size:14px">远程桌面文字边缘 0123456789 PrivateDesk　<span>深蓝色文字</span>　<b>紫色文字</b></div>
+<div style="font-size:18px">远程桌面文字边缘 0123456789 PrivateDesk　<span>深蓝色文字</span>　<b>紫色文字</b></div>
+</div>
+<h2>暗部、灰阶与近白色</h2>
+<canvas id="gray" style="height:88px"></canvas>
+<p>灰阶从左到右为 0、4、8、12、16、24、32、64、128、192、224、235、240、248、252、255。对比普通与高动态范围模式下的黑位和近白层次。</p>
+<h2>白窗移走后的暗背景</h2>
+<canvas id="motion" style="height:165px"></canvas>
+<p>在 Windows 被控端以浏览器 100% 缩放打开，远端尽量使用原始像素比例。此页输出普通网页色彩，供对比普通内容在不同传输模式下的表现。物理峰值亮度请用测量设备核验。</p>
+<script>
+const get = id => document.getElementById(id);
+let offset=0, moving=false, position=0.35, request=0;
+function prepare(id) {
+  const c=get(id), r=c.getBoundingClientRect();
+  c.width=Math.round(r.width*devicePixelRatio);
+  c.height=Math.round(r.height*devicePixelRatio);
+  return c.getContext('2d');
+}
+function paint(){
+  const ctx=prepare('blue'), {width:w,height:h}=ctx.canvas;
+  ctx.fillStyle='#6000a0'; ctx.fillRect(0,0,w,h);
+  ctx.fillStyle='#000080'; ctx.fillRect(offset,0,Math.floor(w*0.36),h);
+  for(let x=Math.floor(w*0.64)+offset;x<w;){
+    const step=x<w*0.76?4:x<w*0.88?2:1;
+    ctx.fillRect(x,0,step,h); x+=2*step;
+  }
+  const g=prepare('gray'), levels=[0,4,8,12,16,24,32,64,128,192,224,235,240,248,252,255];
+  levels.forEach((v,i)=>{
+    g.fillStyle='rgb('+[v,v,v].join(',')+')';
+    g.fillRect(Math.floor(i*w/16),0,Math.ceil(w/16),g.canvas.height);
+  });
+  prepare('motion'); draw();
+}
+function draw(){
+  const c=get('motion'), ctx=c.getContext('2d');
+  ctx.fillStyle='#121212';ctx.fillRect(0,0,c.width,c.height);
+  if(position>=0){
+    ctx.fillStyle='#fff';ctx.fillRect(Math.round(c.width*position),12,Math.floor(c.width*0.22),c.height-24);
+  }
+}
+function tick(t){
+  position=0.39*(1+Math.sin(t/530));draw();
+  if(moving) request=requestAnimationFrame(tick);
+}
+function stop(){moving=false;cancelAnimationFrame(request);get('run').textContent='开始移动白窗'}
+get('one').onclick=()=>{offset^=1;paint()};
+get('run').onclick=()=>{
+  if(moving){stop();return}
+  moving=true;get('run').textContent='暂停移动';request=requestAnimationFrame(tick);
+};
+get('clear').onclick=()=>{stop();position=-1;draw()};
+get('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+window.onresize=paint;paint();
+</script>
+</html>

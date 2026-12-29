@@ -1,0 +1,210 @@
+name: PrivateDesk Android arm64
+
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake curl gcc-multilib git g++ g++-multilib \
+            libayatana-appindicator3-dev libasound2-dev libc6-dev libclang-dev \
+            libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxdo-dev libxfixes-dev llvm-dev nasm ninja-build \
+            openjdk-17-jdk-headless pkg-config tree wget
+
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+        with:
+          ndk-version: r28c
+          add-to-path: true
+
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: aarch64-linux-android
+
+      - name: Build Android dependencies
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources }}
+        run: ./flutter/build_android_deps.sh arm64-v8a
+
+      - name: Save vcpkg binary cache
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: aarch64-linux-android
+
+      - name: Restore verified native bridge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = 6969ace0ceba18566287330c2684d64eb6b1e550
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17888474612/zip" > bridge.zip
+          echo 'd337f4a01779087021c8eb811b8bd09541efa4b97cf9006503f905721c6ce7ee  bridge.zip' | sha256sum -c -
+          unzip -o bridge.zip
+          rm bridge.zip
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: "1.75"
+          targets: aarch64-linux-android
+
+      - name: Build Android native core
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          cargo install cargo-ndk --version 3.1.2 --locked
+          ./flutter/ndk_arm64.sh
+          mkdir -p "$RUNNER_TEMP/android-native"
+          cp target/aarch64-linux-android/release/liblibrustdesk.so "$RUNNER_TEMP/android-native/librustdesk.so"
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$RUNNER_TEMP/android-native/"
+
+      - name: Upload Android native core
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: PrivateDesk-android-native-arm64
+          path: ${{ runner.temp }}/android-native/
+          if-no-files-found: error
+
+  android:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ORG_GRADLE_PROJECT_privateDeskTouch: "true"
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK
+        timeout-minutes: 10
+        run: |
+          sdk="$RUNNER_TEMP/android-sdk"
+          archive="$RUNNER_TEMP/android-command-line-tools.zip"
+          curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip --output "$archive"
+          unzip -q "$archive" -d "$RUNNER_TEMP/android-cli"
+          mkdir -p "$sdk/cmdline-tools"
+          mv "$RUNNER_TEMP/android-cli/cmdline-tools" "$sdk/cmdline-tools/latest"
+          cli="$sdk/cmdline-tools/latest/bin"
+          "$cli/sdkmanager" --sdk_root="$sdk" --licenses < <(yes)
+          "$cli/sdkmanager" --sdk_root="$sdk" 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "$cli" >> "$GITHUB_PATH"
+          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: "3.24.5"
+
+      - name: Apply upstream Flutter patch
+        run: git -C "$(dirname "$(dirname "$(which flutter)")")" apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+
+      - name: Restore verified native bridge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = 6969ace0ceba18566287330c2684d64eb6b1e550
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17888474612/zip" > bridge.zip
+          echo 'd337f4a01779087021c8eb811b8bd09541efa4b97cf9006503f905721c6ce7ee  bridge.zip' | sha256sum -c -
+          unzip -o bridge.zip
+          rm bridge.zip
+
+      - name: Test Android gestures, toolbar and quality monitor
+        working-directory: flutter
+        run: flutter test test/android_direct_touch_test.dart test/android_quality_monitor_test.dart
+
+      - name: Restore matching Android native core
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          name: PrivateDesk-android-native-arm64
+          path: flutter/android/app/src/main/jniLibs/arm64-v8a
+
+      - name: Build and verify installable PrivateDesk APK
+        working-directory: flutter
+        run: |
+          # 直接使用 Cargo.lock 固定的 Android 证书验证组件。
+          verifier="$RUNNER_TEMP/rustls-platform-verifier-android-0.1.1.crate"
+          curl --fail --location --retry 3 https://static.crates.io/crates/rustls-platform-verifier-android/rustls-platform-verifier-android-0.1.1.crate --output "$verifier"
+          echo "f87165f0995f63a9fbeea62b64d10b4d9d8e78ec6d7d51fb2125fda7bb36788f  $verifier" | sha256sum --check
+          tar -xf "$verifier" -C "$RUNNER_TEMP"
+          export PRIVATE_DESK_RUSTLS_MAVEN="$RUNNER_TEMP/rustls-platform-verifier-android-0.1.1/maven"
+          sed -i "/^String findRustlsPlatformVerifierMavenDir() {/a\    def prebuiltMaven = System.getenv('PRIVATE_DESK_RUSTLS_MAVEN')\n    if (prebuiltMaven != null) return file(prebuiltMaven)" android/app/build.gradle
+          # 本次构建使用 Android 测试签名，供独立安装验收。
+          sed -i 's/signingConfig signingConfigs.release/signingConfig signingConfigs.debug/' android/app/build.gradle
+          sed -i 's/-Xmx1024M/-Xmx2g/' android/gradle.properties
+          sed -i 's/8.11.1-all.zip/8.11.1-bin.zip/' android/gradle/wrapper/gradle-wrapper.properties
+          df -h .
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define=PRIVATE_DESK_ANDROID_TOUCH_DEFAULT=true
+          mkdir -p "$RUNNER_TEMP/privatedesk-apk"
+          apk="$RUNNER_TEMP/privatedesk-apk/PrivateDesk-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/privatedesk-badging.txt"
+          grep -F "name='com.carriez.flutter_hbb.privatedesk'" "$RUNNER_TEMP/privatedesk-badging.txt"
+          grep -F "native-code: 'arm64-v8a'" "$RUNNER_TEMP/privatedesk-badging.txt"
+          # 检查最终打包的动态库，防止误用缺少硬件解码注册入口的上游发布库。
+          unzip -p "$apk" lib/arm64-v8a/librustdesk.so > "$RUNNER_TEMP/privatedesk-core.so"
+          readelf --dyn-syms --wide "$RUNNER_TEMP/privatedesk-core.so" | grep -w Java_ffi_FFI_setPrivateDeskDecoder
+          (cd "$RUNNER_TEMP/privatedesk-apk" && sha256sum PrivateDesk-android-arm64.apk > SHA256SUMS)
+
+      - name: Upload PrivateDesk install package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: PrivateDesk-android-arm64
+          path: ${{ runner.temp }}/privatedesk-apk
+          if-no-files-found: error

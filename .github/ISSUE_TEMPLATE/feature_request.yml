@@ -1,0 +1,15 @@
+name: 功能建议
+description: 描述希望在 PrivateDesk 中改进的操作体验
+body:
+  - type: textarea
+    id: usecase
+    attributes:
+      label: 你想完成什么操作？
+      description: 请写明设备、当前步骤和遇到的困难。截图请遮挡设备识别码、密码及私人内容。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 希望怎样操作？
+      description: 例如，在哪种模式下用几根手指，远端应当如何响应。

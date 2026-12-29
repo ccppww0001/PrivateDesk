@@ -1,6 +1,6 @@
 use super::{win_input, PrivacyMode, PrivacyModeState, INVALID_PRIVACY_MODE_CONN_ID};
 use base::platform::windows::is_windows_version_or_greater;
-use hbb_common::{allow_err, ResultType};
+use hbb_common::{allow_err, log, ResultType};
 
 #[path = "win_overlay.rs"]
 mod overlay;

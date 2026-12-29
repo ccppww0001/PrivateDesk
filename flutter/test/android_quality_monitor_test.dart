@@ -5,6 +5,41 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('会话语言优先采用应用设置，默认跟随系统', () {
+    expect(androidUsesChinese('en', 'zh_CN'), isFalse);
+    expect(androidUsesChinese('zh-cn', 'en_US'), isTrue);
+    expect(androidUsesChinese('', 'zh_CN'), isTrue);
+    expect(androidUsesChinese('default', 'en_US'), isFalse);
+  });
+
+  testWidgets('质量监测展开和收起时弹窗保持同宽，高度逐步变化', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AlertDialog(
+        scrollable: true,
+        content: AndroidQualitySection(
+          title: '质量监测显示项',
+          children: [Wrap(children: [
+            for (final label in androidQualityFields.values) Chip(label: Text(label)),
+          ])],
+        ),
+      )),
+    ));
+    final section = find.byType(AndroidQualitySection);
+    final closed = tester.getSize(section);
+    for (final opening in [true, false]) {
+      await tester.tap(find.text('质量监测显示项'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final middle = tester.getSize(section);
+      expect(middle.width, closed.width);
+      await tester.pumpAndSettle();
+      final end = tester.getSize(section);
+      expect(end.width, closed.width);
+      expect(middle.height, greaterThan(closed.height));
+      expect(end.height, opening ? greaterThan(middle.height) : equals(closed.height));
+    }
+  });
+
   test('切屏重新通告与手动关闭都不冒充十位输出', () {
     final info = <String, dynamic>{
       'textureId': 2, 'displayHdr10': true, 'decoderHdr10': true,

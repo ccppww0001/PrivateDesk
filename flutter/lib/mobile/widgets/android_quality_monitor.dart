@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
+import '../../consts.dart' show kCommConfKeyLang;
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 
@@ -37,11 +38,17 @@ const _englishFields = {
   'resyncs': 'Resyncs', 'first': 'First frame',
 };
 
-const _language = 'privatedesk-monitor-language';
+bool androidUsesChinese(String language, String systemLocale) {
+  final effective = language.isEmpty || language == 'default' ? systemLocale : language;
+  return effective.toLowerCase().startsWith('zh');
+}
+
+bool get androidSessionChinese =>
+    androidUsesChinese(bind.mainGetLocalOption(key: kCommConfKeyLang), localeName);
+
 const _layout = 'privatedesk-monitor-layout';
-final _english = ValueNotifier(bind.mainGetLocalOption(key: _language) == 'en');
 final _vertical = ValueNotifier(bind.mainGetLocalOption(key: _layout) == 'vertical');
-final _preferences = Listenable.merge([_selected, _english, _vertical]);
+final _preferences = Listenable.merge([_selected, _vertical]);
 
 const _defaults = {'received', 'input', 'output', 'texture', 'delay', 'decode'};
 
@@ -166,7 +173,10 @@ class AndroidQualityMonitor extends StatelessWidget {
   final ValueListenable<Map<String, dynamic>> video;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) {
+    // 在会话界面构建时读取语言，避免每次解码统计刷新都跨端查询。
+    final english = !androidSessionChinese;
+    return ListenableBuilder(
         listenable: model,
         builder: (context, _) => !model.show
             ? const SizedBox.shrink()
@@ -177,11 +187,12 @@ class AndroidQualityMonitor extends StatelessWidget {
                   builder: (context, _) => AndroidQualityMonitorContent(
                     vertical: _vertical.value,
                     lines: androidQualityLines(model.data, info, _selected.value,
-                        english: _english.value),
+                        english: english),
                   ),
                 ),
               ),
       );
+  }
 }
 
 class AndroidQualityMonitorContent extends StatelessWidget {
@@ -212,6 +223,24 @@ class AndroidQualityMonitorContent extends StatelessWidget {
   }
 }
 
+// 弹窗按内容测量宽度。固定这一栏的首选宽度，窄屏由父级约束收紧。
+class AndroidQualitySection extends StatelessWidget {
+  const AndroidQualitySection({super.key, required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 360,
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text(title),
+          children: children,
+        ),
+      );
+}
+
 class AndroidQualityMonitorSettings extends StatelessWidget {
   const AndroidQualityMonitorSettings({super.key});
 
@@ -219,22 +248,12 @@ class AndroidQualityMonitorSettings extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _preferences,
     builder: (context, _) {
-      final en = _english.value;
+      final en = !androidSessionChinese;
       final selected = _selected.value;
-      return ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        title: Text(en ? 'Quality monitor' : '质量监测显示项'),
+      return AndroidQualitySection(
+        title: en ? 'Quality monitor' : '质量监测显示项',
         children: [
           Wrap(spacing: 6, children: [
-            for (final english in [false, true])
-              ChoiceChip(
-                label: Text(english ? 'English' : '中文'),
-                selected: en == english,
-                onSelected: (_) {
-                  _english.value = english;
-                  bind.mainSetLocalOption(key: _language, value: english ? 'en' : 'zh');
-                },
-              ),
             for (final vertical in [false, true])
               ChoiceChip(
                 label: Text(vertical ? (en ? 'Vertical' : '纵向') : (en ? 'Horizontal' : '横向')),

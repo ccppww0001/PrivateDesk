@@ -997,7 +997,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     final y = size.height;
     final mobileActionMenus = _getMobileActionMenus();
     if (isAndroid) {
-      final chinese = Localizations.localeOf(context).languageCode == 'zh';
+      final chinese = androidSessionChinese;
       mobileActionMenus.add(TTextMenu(
         child: Text(chinese ? '工具栏放在右侧' : 'Show toolbar on the right'),
         trailingIcon: Icon(_rightBar ? Icons.check_box : Icons.check_box_outline_blank),
@@ -1866,6 +1866,7 @@ void showOptions(
                 : null,
             title: e.value.child)))
         .toList();
+    final chinese = isAndroid && androidSessionChinese;
     final toggles = [
       if (isAndroid)
         ValueListenableBuilder<Map<String, dynamic>>(
@@ -1874,23 +1875,26 @@ void showOptions(
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
-              title: const Text('硬件低延迟解码'),
+              title: Text(chinese ? '硬件低延迟解码' : 'Low-latency hardware decoding'),
               value: androidVideo.enabled,
               onChanged: (value) => androidVideo.setEnabled(value == true),
             ),
-            SwitchListTile(
+            CheckboxListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('允许 HDR10 高动态范围'),
+              visualDensity: VisualDensity.compact,
+              title: Text(chinese ? '允许 HDR10 高动态范围' : 'Allow HDR10'),
               value: androidVideo.allowHdr,
               onChanged: androidVideo.enabled
-                  ? (value) => androidVideo.restartVideo(hdr: value)
+                  ? (value) => androidVideo.restartVideo(hdr: value == true)
                   : null,
             ),
             if ((info['textureId'] as int? ?? -1) < 0)
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 dense: true,
-                title: Text(info['reason'] == null ? '当前使用软件解码' : '已切换软件解码：${info['reason']}'),
+                title: Text(chinese
+                    ? (info['reason'] == null ? '当前使用软件解码' : '已切换软件解码：${info['reason']}')
+                    : (info['reason'] == null ? 'Software decoding' : 'Switched to software decoding')),
               ),
           ]),
         ),

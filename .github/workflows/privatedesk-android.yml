@@ -20,6 +20,8 @@ jobs:
   bridge:
     if: ${{ !inputs.native_run && !inputs.bridge_run }}
     uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
 
   native:
     needs: bridge

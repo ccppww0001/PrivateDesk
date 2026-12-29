@@ -10,7 +10,14 @@ permissions:
   actions: read
 
 jobs:
+  # 与安卓共用当前提交的桥接流程，新仓库无需下载私有构建产物。
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
+
   windows:
+    needs: bridge
     runs-on: windows-2022
     timeout-minutes: 240
     steps:
@@ -20,20 +27,9 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Verify bridge source
-        shell: pwsh
-        run: |
-          # 此哈希来自桥接产物所属提交的接口文件，接口变化时必须重新生成桥接产物。
-          if ((git rev-parse HEAD:src/flutter_ffi.rs) -ne '6969ace0ceba18566287330c2684d64eb6b1e550') {
-            throw 'src/flutter_ffi.rs 与桥接产物不匹配'
-          }
-
       - name: Restore bridge
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          github-token: ${{ github.token }}
-          repository: ccppww0001/PrivateDesk
-          run-id: 51888550786
           name: bridge-artifact
           path: .
 

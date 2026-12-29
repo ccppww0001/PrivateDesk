@@ -1,0 +1,41 @@
+name: PrivateDesk source privacy
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan tracked source and new commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o scanner.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scanner.tar.gz' | sha256sum --check
+          tar -xzf scanner.tar.gz gitleaks
+          cd "$GITHUB_WORKSPACE"
+          # 合并请求使用目标分支规则，避免在同一次改动中放宽检测范围。
+          config=.gitleaks.toml
+          range=HEAD
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ && ! "$BASE" =~ ^0+$ ]] && git cat-file -e "$BASE^{commit}"; then
+            range="$BASE..HEAD"
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              config="$RUNNER_TEMP/base.toml"
+              git show "$BASE:.gitleaks.toml" > "$config"
+            fi
+          fi
+          "$RUNNER_TEMP/gitleaks" dir . --config="$config" --redact=100 --no-banner
+          "$RUNNER_TEMP/gitleaks" git . --config="$config" --log-opts="$range" --redact=100 --no-banner

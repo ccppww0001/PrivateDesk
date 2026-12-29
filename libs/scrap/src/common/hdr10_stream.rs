@@ -117,7 +117,7 @@ fn scaling_list(b: &mut Bits<'_>) -> Option<()> {
     Some(())
 }
 
-fn sps(data: &[u8]) -> Option<(u32, u32)> {
+fn sps(data: &[u8], sdr: bool) -> Option<(u32, u32)> {
     let mut b = Bits { data, pos: 0 };
     let vps = b.bits(4)?;
     let layers = b.bits(3)? as usize;
@@ -232,7 +232,7 @@ fn sps(data: &[u8]) -> Option<(u32, u32)> {
     if b.bit()? || !b.bit()? {
         return None;
     }
-    if b.bits(8)? != 9 || b.bits(8)? != 16 || b.bits(8)? != 9 {
+    if [b.bits(8)?, b.bits(8)?, b.bits(8)?] != (if sdr { [1, 1, 1] } else { [9, 16, 9] }) {
         return None;
     }
     Some((id, vps))
@@ -297,6 +297,10 @@ fn sei(data: &[u8]) -> bool {
 /// 检查 Annex B 关键帧中可关联的参数集、HDR10 元数据和首个 IDR 切片。
 /// 这是保守的元数据检查，不替代解码器对完整码流和图像内容的验证。
 pub fn verify_keyframe(data: &[u8]) -> bool {
+    verify_main10(data, false)
+}
+
+pub fn verify_main10(data: &[u8], sdr: bool) -> bool {
     if data.len() > MAX_NAL {
         return false;
     }
@@ -350,7 +354,7 @@ pub fn verify_keyframe(data: &[u8]) -> bool {
                 vps[id as usize] = true;
             }
             33 => {
-                if let Some((id, v)) = sps(&r) {
+                if let Some((id, v)) = sps(&r, sdr) {
                     sps_ids[id as usize] = Some(v as usize);
                 } else {
                     return false;
@@ -376,7 +380,7 @@ pub fn verify_keyframe(data: &[u8]) -> bool {
                     Some(p) if p < 64 => p as usize,
                     _ => return false,
                 };
-                return hdr && pps[p].and_then(|s| sps_ids[s]).map_or(false, |v| vps[v]);
+                return hdr != sdr && pps[p].and_then(|s| sps_ids[s]).map_or(false, |v| vps[v]);
             }
             0..=31 => return false,
             _ => {}
@@ -474,8 +478,8 @@ mod tests {
         b.n(0, 1);
         b.n(1, 1);
         b.n(primaries, 8);
-        b.n(16, 8);
-        b.n(9, 8);
+        b.n(if primaries == 1 { 1 } else { 16 }, 8);
+        b.n(primaries, 8);
         nal(&mut out, 33, &b.finish());
         let mut p = Writer::new();
         p.ue(0);
@@ -504,6 +508,13 @@ mod tests {
         assert!(!verify_keyframe(&stream(0, 9, true)));
         assert!(!verify_keyframe(&stream(2, 1, true)));
         assert!(!verify_keyframe(&stream(2, 9, false)));
+    }
+    #[test]
+    fn sdr_requires_bt709_without_mastering_metadata() {
+        assert!(verify_main10(&stream(2, 1, false), true));
+        assert!(!verify_main10(&stream(2, 1, true), true));
+        assert!(!verify_main10(&stream(2, 9, false), true));
+        assert!(!verify_main10(&stream(0, 1, false), true));
     }
     #[test]
     fn truncated_streams_fail_cleanly() {

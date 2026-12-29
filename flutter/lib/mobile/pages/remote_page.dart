@@ -1403,6 +1403,7 @@ class _AndroidVideo {
   static const _channel = MethodChannel('private_desk/video');
   static const _option = 'privatedesk-android-hardware-video';
   static const _hdrOption = 'privatedesk-android-hdr10';
+  bool sdr10 = isAndroid && bind.mainGetLocalOption(key: 'pd-sdr10') == 'Y';
   bool allowHdr = isAndroid && bind.mainGetLocalOption(key: _hdrOption) != 'N';
   final String peer;
   final info = ValueNotifier<Map<String, dynamic>>({});
@@ -1451,12 +1452,74 @@ class _AndroidVideo {
     _update();
   }
 
+  Future<void> calibrate(BuildContext context, bool zh) async {
+    int read(String key) => int.tryParse(bind.mainGetLocalOption(key: key)) ?? 0;
+    int source = read('pd-source'), target = read('pd-target'), white = read('pd-white');
+    bool detail = bind.mainGetLocalOption(key: 'pd-detail') == 'Y';
+    bool ordinary = sdr10;
+    final apply = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(builder: (context, update) {
+        Widget level(String title, int value, int min, int max, void Function(int) set) {
+          final auto = zh ? '自动' : 'Auto';
+          final unit = zh ? '尼特' : 'nits';
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('$title  ${value == 0 ? auto : "$value $unit"}'),
+            Slider(
+              min: min - 10.0, max: max.toDouble(), divisions: (max - min) ~/ 10 + 1,
+              value: value == 0 ? min - 10.0 : value.clamp(min, max).toDouble(),
+              onChanged: (v) => update(() => set(v < min ? 0 : v.round())),
+            ),
+          ]);
+        }
+        return AlertDialog(
+          title: Text(zh ? '显示与色彩' : 'Display and color'),
+          content: SizedBox(width: 360, child: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min, children: [
+              CheckboxListTile(contentPadding: EdgeInsets.zero, value: ordinary,
+                title: Text(zh ? '十位标准动态范围 · BT.709' : '10-bit SDR · BT.709'),
+                onChanged: (v) => update(() => ordinary = v == true)),
+              CheckboxListTile(contentPadding: EdgeInsets.zero, value: detail,
+                title: Text(zh ? '十位文字优先（增加带宽）' : 'Main 10 text detail (more bandwidth)'),
+                onChanged: (v) => update(() => detail = v == true)),
+              if (!ordinary) ...[
+                level(zh ? '源屏峰值' : 'Source peak', source, 250, 2000, (v) => source = v),
+                TextButton(
+                  onPressed: () => update(() => source = 410),
+                  child: Text(zh ? '源屏设为 410 尼特' : 'Set source to 410 nits'),
+                ),
+                level(zh ? '普通内容白点' : 'SDR white', white, 80, 240, (v) => white = v),
+                level(zh ? '目标峰值' : 'Target peak', target, 250, 2000, (v) => target = v),
+                Text(zh ? '亮度仅用于 HDR10。滑至最左保留原值。' : 'HDR10 only. Slide fully left for original levels.'),
+              ],
+            ],
+          ))),
+          actions: [
+            TextButton(onPressed: () => update(() {
+              source = target = white = 0;
+              detail = ordinary = false;
+            }), child: Text(zh ? '恢复默认' : 'Reset')),
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(zh ? '取消' : 'Cancel')),
+            TextButton(onPressed: () => Navigator.pop(dialog, true), child: Text(zh ? '应用' : 'Apply')),
+          ],
+        );
+      }),
+    );
+    if (apply != true || _disposed) return;
+    for (final entry in {'pd-white': '$white', 'pd-target': '$target', 'pd-source': '$source',
+        'pd-detail': detail ? 'Y' : 'N', 'pd-sdr10': ordinary ? 'Y' : 'N'}.entries) {
+      await bind.mainSetLocalOption(key: entry.key, value: entry.value);
+    }
+    sdr10 = ordinary;
+    await restartVideo();
+  }
+
   // 先明确撤销旧屏的能力，再切换。两个事件可能落在同一个 Rust 状态采样周期内。
   Future<void> restartVideo({int? display, bool? hdr}) async {
     if (_disposed || !_active || _switching) return;
     if (hdr != null) {
       allowHdr = hdr;
-      bind.mainSetLocalOption(key: _hdrOption, value: hdr ? 'Y' : 'N');
+      await bind.mainSetLocalOption(key: _hdrOption, value: hdr ? 'Y' : 'N');
     }
     _switching = true;
     try {
@@ -1506,6 +1569,9 @@ class _AndroidVideo {
         final started = await _channel.invokeMethod<String>('start', {
           'peer': peer, 'display': display,
           'allowHdr': allowHdr,
+          'sdr10': sdr10,
+          'white': int.tryParse(bind.mainGetLocalOption(key: 'pd-white')) ?? 0,
+          'target': int.tryParse(bind.mainGetLocalOption(key: 'pd-target')) ?? 0,
           'width': width, 'height': height,
         });
         if (!_disposed && config == _configuration) {
@@ -1550,6 +1616,7 @@ class _AndroidVideo {
       // 失败通知可能重复，回退时只请求一次软件关键帧。
       if (!_fallbackRequested) {
         _fallbackRequested = true;
+        await bind.sessionChangePreferCodec(sessionId: gFFI.sessionId);
         await bind.sessionRefresh(sessionId: gFFI.sessionId, display: event['display'] as int);
       }
     } else if (texture >= 0) {
@@ -1883,10 +1950,20 @@ void showOptions(
               contentPadding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
               title: Text(chinese ? '允许 HDR10 高动态范围' : 'Allow HDR10'),
-              value: androidVideo.allowHdr,
-              onChanged: androidVideo.enabled
+              value: !androidVideo.sdr10 && androidVideo.allowHdr,
+              onChanged: androidVideo.enabled && !androidVideo.sdr10
                   ? (value) => androidVideo.restartVideo(hdr: value == true)
                   : null,
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(chinese ? '显示与色彩' : 'Display and color'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: androidVideo.enabled ? () {
+                // 画质菜单使用独立覆盖层，先关闭它再打开校准对话框。
+                close();
+                androidVideo.calibrate(context, chinese);
+              } : null,
             ),
             if ((info['textureId'] as int? ?? -1) < 0)
               ListTile(

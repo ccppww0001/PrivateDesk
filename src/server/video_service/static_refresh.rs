@@ -77,6 +77,7 @@ pub(super) struct StaticRefresh<'a> {
     display_idx: usize,
     width: usize,
     height: usize,
+    pub(super) desktop_detail: bool,
     last_encode: Instant,
     #[cfg(test)]
     elapsed_since_encode: Duration,
@@ -130,6 +131,7 @@ impl<'a> StaticRefresh<'a> {
             display_idx,
             width,
             height,
+            desktop_detail: false,
             last_encode: Instant::now(),
             #[cfg(test)]
             elapsed_since_encode: Duration::ZERO,
@@ -188,7 +190,9 @@ impl<'a> StaticRefresh<'a> {
         encoder: &mut Encoder,
         frame_controller: &mut VideoFrameController,
     ) -> ResultType<()> {
-        let spf = spf.max(Duration::from_secs(1) / MAX_REPEAT_FPS);
+        // 仅十位桌面优先模式提早补帧，重复帧总量和后续限速沿用原策略。
+        let burst = self.desktop_detail && self.repeat_output_counter < 6;
+        let spf = spf.max(Duration::from_secs(1) / if burst { 60 } else { MAX_REPEAT_FPS });
         self.repeat_output_limit = self.repeat_output_limit.max(max_repeat_frames(
             self.codec_format,
             quality,
@@ -210,7 +214,7 @@ impl<'a> StaticRefresh<'a> {
                 #[cfg(test)]
                 let elapsed = self.elapsed_since_encode;
                 let interval = if matches!(self.codec_format, CodecFormat::VP8 | CodecFormat::VP9)
-                    || (self.repeat_output_counter == 0 && self.repeat_no_outputs == 0)
+                    || (!burst && self.repeat_output_counter == 0 && self.repeat_no_outputs == 0)
                 {
                     INITIAL_REPEAT_INTERVAL.max(spf)
                 } else {

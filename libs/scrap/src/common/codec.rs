@@ -132,16 +132,28 @@ pub enum EncodingUpdate {
 
 impl Encoder {
     #[cfg(all(windows, feature = "vram"))]
-    pub fn hdr10_requested() -> bool {
+    pub fn main10_settings() -> Option<(bool, u32, u32, u32, bool)> {
         // 同一编码流由所有观看者共享，旧客户端和未就绪的显示层都保持普通画面。
         let peers = PEER_DECODINGS.lock().unwrap();
-        !peers.is_empty() && peers.values().all(|p| p.private_desk_hdr10 && p.ability_h265 > 0)
+        let p = peers.values().next()?;
+        if peers.values().all(|v| v.private_desk_hdr10 && v.ability_h265 > 0) {
+            // 多人共享时不把单个用户的校准强加给其他观看者。
+            if peers.len() > 1 {
+                return Some((false, 0, 0, 0, false));
+            }
+            Some((false, p.desktop_white, p.source_peak, p.target_peak, p.desktop_detail))
+        } else if peers.len() == 1 && p.private_desk_sdr10 && p.ability_h265 > 0 {
+            Some((true, 0, 0, 0, p.desktop_detail))
+        } else {
+            None
+        }
     }
 
     #[cfg(all(windows, feature = "vram"))]
     pub(crate) fn fallback_hdr10() {
         for peer in PEER_DECODINGS.lock().unwrap().values_mut() {
             peer.private_desk_hdr10 = false;
+            peer.private_desk_sdr10 = false;
         }
     }
 

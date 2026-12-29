@@ -35,6 +35,7 @@ message VideoFrame {
   int32 display = 14;
   // 仅用于已协商的 HEVC Main10，解码端还需核对关键帧参数集。
   bool private_desk_hdr10 = 1001;
+  bool private_desk_sdr10 = 1002;
 }
 
 message DisplayInfo {
@@ -674,6 +675,11 @@ message SupportedDecoding {
   CodecAbility i444 = 7;
   Chroma prefer_chroma = 8;
   bool private_desk_hdr10 = 1001;
+  bool private_desk_sdr10 = 1002;
+  uint32 desktop_white = 1003;
+  uint32 source_peak = 1004;
+  uint32 target_peak = 1005;
+  bool desktop_detail = 1006;
 }
 
 message OptionMessage {

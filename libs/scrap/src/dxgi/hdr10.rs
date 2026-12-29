@@ -1,7 +1,7 @@
 use super::{Capturer, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED};
 use crate::{
     codec::{Encoder, EncoderApi, EncoderCfg},
-    hdr10_stream::verify_keyframe,
+    hdr10_stream::verify_main10,
     hwcodec::HwRamEncoder,
     EncodeInput, EncodeYuvFormat, Pixfmt,
 };
@@ -17,6 +17,12 @@ extern "C" {
         height: u32,
         kbps: u32,
         fps: u32,
+        white: u32,
+        paper: u32,
+        peak: u32,
+        target: u32,
+        sdr: bool,
+        detail: bool,
     ) -> *mut c_void;
     fn pd_hdr_source(session: *mut c_void) -> *mut super::ID3D11Texture2D;
     fn pd_hdr_encode(
@@ -35,10 +41,14 @@ struct Main10 {
     height: usize,
     kbps: u32,
     started: bool,
+    sdr: bool,
+    detail_fps: u32,
 }
 
-fn bitrate(width: usize, height: usize, quality: f32) -> u32 {
-    HwRamEncoder::calc_bitrate(width, height, quality, false).clamp(256, 200_000)
+fn bitrate(width: usize, height: usize, quality: f32, detail_fps: u32) -> u32 {
+    let base = HwRamEncoder::calc_bitrate(width, height, quality, false);
+    // 桌面优先只在用户选择时提高高帧率的每帧预算，码率随质量反馈同步更新。
+    base.saturating_mul(detail_fps.clamp(60, 120)).saturating_div(60).clamp(256, 200_000)
 }
 
 impl Capturer {
@@ -53,7 +63,12 @@ impl Capturer {
         {
             return None;
         }
-        let kbps = bitrate(self.width, self.height, quality);
+        let (sdr, paper, peak, target, detail) = Encoder::main10_settings()?;
+        let white = super::hdr::query_sdr_white_level(&self.display.desc.DeviceName)
+            .map(|level| (level as f64 * 0.08).round() as u32)
+            .unwrap_or_default();
+        let detail_fps = if detail { fps } else { 0 };
+        let kbps = bitrate(self.width, self.height, quality, detail_fps);
         // 原生会话持有显示器和设备上下文的独立引用，失败时采集器继续做普通色调映射。
         let session = unsafe {
             pd_hdr_create(
@@ -62,7 +77,7 @@ impl Capturer {
                 self.width as _,
                 self.height as _,
                 kbps,
-                fps,
+                fps, white, paper, peak, target, sdr, detail,
             )
         };
         if session.is_null() {
@@ -77,6 +92,8 @@ impl Capturer {
                 height: self.height,
                 kbps,
                 started: false,
+                sdr,
+                detail_fps,
             }),
         })
     }
@@ -109,16 +126,17 @@ impl EncoderApi for Main10 {
         // 编码器拥有这段缓冲区，下一次调用前复制进网络消息。
         let packet = unsafe { slice::from_raw_parts(data, len) };
         let key = status == 1;
-        if (key && !verify_keyframe(packet)) || (!key && !self.started) {
+        if (key && !verify_main10(packet, self.sdr)) || (!key && !self.started) {
             self.disable();
-            bail!("missing or inconsistent HEVC Main10 HDR10 headers");
+            bail!("missing or inconsistent HEVC Main10 headers");
         }
         if !self.started {
-            log::info!("HDR10 Main10 keyframe verified: BT.2020 PQ limited, 4:2:0");
+            log::info!("Main10 verified: {}, limited 4:2:0", if self.sdr { "BT.709" } else { "BT.2020 PQ" });
             self.started = true;
         }
         let mut vf = VideoFrame::new();
-        vf.private_desk_hdr10 = true;
+        vf.private_desk_hdr10 = !self.sdr;
+        vf.private_desk_sdr10 = self.sdr;
         vf.set_h265s(EncodedVideoFrames {
             frames: vec![EncodedVideoFrame {
                 data: Bytes::copy_from_slice(packet),
@@ -147,7 +165,7 @@ impl EncoderApi for Main10 {
         true
     }
     fn set_quality(&mut self, ratio: f32) -> ResultType<()> {
-        let kbps = bitrate(self.width, self.height, ratio);
+        let kbps = bitrate(self.width, self.height, ratio, self.detail_fps);
         if !unsafe { pd_hdr_bitrate(self.session, kbps) } {
             self.disable();
             bail!("Main10 bitrate change failed");

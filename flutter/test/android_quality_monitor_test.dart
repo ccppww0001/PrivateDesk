@@ -52,6 +52,21 @@ void main() {
     expect(status(), isNot(contains('10 位')));
   });
 
+  test('十位普通请求、解码输出与高动态范围分开显示', () {
+    final info = <String, dynamic>{
+      'textureId': 2, 'sdr10Selected': true, 'hdrOffered': true,
+      'outputColor': 'BT.601 · limited · SDR',
+    };
+    String status() => androidQualityLines(QualityMonitorData(), info, {'hdr'}).single;
+    expect(status(), contains('已请求十位'));
+    expect(status(), isNot(contains('已请求 HDR10')));
+    expect(status(), contains('BT.601'));
+    info.addAll({'sdr10': true, 'outputColor': 'BT.709 · limited · SDR'});
+    expect(status(), contains('10 位标准动态范围'));
+    expect(status(), contains('解码输出 BT.709 · 有限范围'));
+    expect(status(), isNot(contains('PQ')));
+  });
+
   test('英文与中文均区分低延迟请求和实际启用', () {
     final info = <String, dynamic>{
       'textureId': 1, 'lowLatencyRequested': true, 'lowLatencyAdvertised': false,

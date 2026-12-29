@@ -68,7 +68,11 @@ List<String> androidQualityLines(
     {bool english = false}) {
   final hardware = (video['textureId'] as int? ?? -1) >= 0;
   final hdr = hardware && video['hdrSurface'] == true;
-  final hdrStatus = video['hdrAllowed'] == false
+  final hdrStatus = video['sdr10Selected'] == true
+      ? video['hdrOffered'] == true
+          ? (english ? 'SDR · Main 10 requested' : '标准动态范围 · 已请求十位')
+          : (english ? 'SDR · Main 10 unavailable' : '标准动态范围 · 十位未就绪')
+      : video['hdrAllowed'] == false
       ? (english ? 'SDR · HDR10 disabled' : '标准动态范围 · 已手动关闭 HDR10')
       : video['hdrOffered'] == true
           ? (english ? 'SDR · HDR10 requested' : '标准动态范围 · 已请求 HDR10')
@@ -133,6 +137,23 @@ List<String> androidQualityLines(
             '\n静态元数据${video['hdrMetadata'] == true ? '已报告' : '未报告'} · SurfaceView ${video['hdrRendered'] == true ? '已收到渲染回调' : '等待渲染回调'}'
         : '$capability\n${video['hdrPending'] == true ? '正在准备原生显示表面' : hdrStatus}'
             '${video['reason'] == null ? '' : ' · ${video['reason']}'}';
+  }
+  if (hdr && fields.contains('hdr') && video['surfaceSize'] != null) {
+    final ratio = video['displayRatio'];
+    final label = ratio is num ? ' · HDR/SDR ${ratio.toStringAsFixed(2)}×' : '';
+    values['hdr'] = "${values['hdr']}\n${video['surfaceSize']}$label";
+  }
+  if (hardware && !hdr && fields.contains('hdr') && video['reason'] == null &&
+      video['hdrPending'] != true) {
+    final color = video['outputColor'] as String? ?? '';
+    if (color.isNotEmpty) {
+      final output = english ? color : color.replaceAll('limited', '有限范围').replaceAll('full', '全范围');
+      final stream = video['sdr10'] == true
+          ? (english ? 'HEVC Main 10 · 10-bit SDR · BT.709 · 4:2:0' : 'HEVC Main 10 · 10 位标准动态范围 · BT.709 · 4:2:0')
+          : hdrStatus;
+      final capability = values['hdr']!.split('\n').first;
+      values['hdr'] = '$capability\n$stream\n${english ? "Decoder" : "解码输出"} $output';
+    }
   }
   values.addAll(english ? {
     'received': 'Received ${_value(data.receivedFps)} fps',

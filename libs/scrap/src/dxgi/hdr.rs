@@ -575,7 +575,7 @@ extern "system" {
 /// SDR white level of the output whose GDI name is `device_name`
 /// (e.g. `\\.\DISPLAY1`), in DISPLAYCONFIG units (1000 == 80 nits). `None`
 /// when the query fails (before Windows 10 1709) or reports 0.
-fn query_sdr_white_level(device_name: &[WCHAR; 32]) -> Option<u32> {
+pub(super) fn query_sdr_white_level(device_name: &[WCHAR; 32]) -> Option<u32> {
     unsafe {
         let mut n_paths = 0u32;
         let mut n_modes = 0u32;

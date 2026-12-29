@@ -21,8 +21,20 @@ constexpr char shader[] = R"(
 Texture2D<float4> src : register(t0);
 RWTexture2D<uint> yplane : register(u0);
 RWTexture2D<uint2> uvplane : register(u1);
-float3 pq(uint2 p) {
+// 线性光下按最大通道等比调节，避免逐通道压缩把蓝紫色推向不同色相。
+float3 videoRGB(uint2 p) {
     float3 rgb = src.Load(int3(p, 0)).rgb;
+#if SDR
+    float3 v = saturate(rgb * (80.0 / WHITE));
+    return lerp(4.5*v, 1.099*pow(v, 0.45)-0.099, step(0.018, v));
+#elif ADAPT
+    float level = max(max(rgb.r, rgb.g), rgb.b)*80.0;
+    float mapped = level * (PAPER / WHITE);
+    if (level > WHITE) {
+        mapped = PAPER + (TARGET-PAPER)*saturate((level-WHITE)/max(1.0, PEAK-WHITE));
+    }
+    if (level > 0) rgb *= mapped / level;
+#endif
     float3 wide = mul(float3x3(0.627404,0.329283,0.043313,
                                 0.069097,0.919540,0.011363,
                                 0.016391,0.088013,0.895596), rgb);
@@ -30,20 +42,20 @@ float3 pq(uint2 p) {
     return pow((3424.0/4096.0 + (2413.0/128.0)*l) /
                 (1.0 + (2392.0/128.0)*l), 2523.0 / 32.0);
 }
-float luma(float3 rgb) { return dot(rgb, float3(0.2627,0.6780,0.0593)); }
+float luma(float3 rgb) { return dot(rgb, SDR ? float3(0.2126,0.7152,0.0722) : float3(0.2627,0.6780,0.0593)); }
 [numthreads(8,8,1)]
 void writeY(uint3 id:SV_DispatchThreadID) {
     uint w,h; src.GetDimensions(w,h);
     if (id.x >= w || id.y >= h) return;
-    yplane[id.xy] = (uint)round(64.0 + 876.0*luma(pq(id.xy))) << 6;
+    yplane[id.xy] = (uint)round(64.0 + 876.0*luma(videoRGB(id.xy))) << 6;
 }
 [numthreads(8,8,1)]
 void writeUV(uint3 id:SV_DispatchThreadID) {
     uint w,h; src.GetDimensions(w,h);
     uint2 p = id.xy * 2;
     if (p.x >= w || p.y >= h) return;
-    float3 rgb = (pq(p)+pq(p+uint2(1,0))+pq(p+uint2(0,1))+pq(p+uint2(1,1))) * 0.25;
-    float2 uv = (rgb.br - luma(rgb)) / float2(1.8814,1.4746);
+    float3 rgb = (videoRGB(p)+videoRGB(p+uint2(1,0))+videoRGB(p+uint2(0,1))+videoRGB(p+uint2(1,1))) * 0.25;
+    float2 uv = (rgb.br - luma(rgb)) / (SDR ? float2(1.8556,1.5748) : float2(1.8814,1.4746));
     uvplane[id.xy] = (uint2)round(512.0 + 896.0*uv) << 6;
 }
 )";
@@ -61,6 +73,8 @@ struct Session {
     ComPtr<ID3D11ComputeShader> cs[2];
     ComPtr<ID3D11UnorderedAccessView> plane[2];
     uint32_t w, h, gop, index = 0;
+    bool sdr = false, detail = false;
+    float white = 0, paper = 0, peak = 0, target = 0;
     uint8_t mastering[24]{};
     std::vector<uint8_t> encoded;
     NV_ENC_CONFIG config{};
@@ -88,7 +102,8 @@ struct Session {
                 put16(uint32_t(std::round(xy[i] * 50000)));
             }
         }
-        for (float nits : {d.MaxLuminance, d.MinLuminance}) {
+        if (!peak) peak = d.MaxLuminance;
+        for (float nits : {peak, d.MinLuminance}) {
             auto n = uint32_t(std::round(nits * 10000));
             put16(n >> 16);
             put16(n);
@@ -112,13 +127,24 @@ struct Session {
         desc.Format = DXGI_FORMAT_P010;
         desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
         if (FAILED(dev->CreateTexture2D(&desc, nullptr, &p010))) return false;
+        if (sdr && !white) return false;
+        if (!paper) paper = white;
+        if (!target) target = peak;
+        const bool adapt = !sdr && white > 0 && peak > white && target > paper &&
+                           (paper != white || target != peak);
+        // 常量随会话编译，原始模式不增加逐像素分支。
+        char values[4][32];
+        const float levels[] = {white, paper, peak, target};
+        for (int j=0; j<4; ++j) std::snprintf(values[j], 32, "%u.0", unsigned(std::round(levels[j])));
+        D3D_SHADER_MACRO macros[] = {{"SDR", sdr ? "1" : "0"}, {"ADAPT", adapt ? "1" : "0"},
+            {"WHITE", values[0]}, {"PAPER", values[1]}, {"PEAK", values[2]}, {"TARGET", values[3]}, {nullptr,nullptr}};
         for (int i = 0; i < 2; ++i) {
             D3D11_UNORDERED_ACCESS_VIEW_DESC u{};
             u.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
             u.Format = i ? DXGI_FORMAT_R16G16_UINT : DXGI_FORMAT_R16_UINT;
             ComPtr<ID3DBlob> code, errors;
             if (FAILED(dev->CreateUnorderedAccessView(p010.Get(), &u, &plane[i])) ||
-                FAILED(D3DCompile(shader, sizeof(shader)-1, nullptr, nullptr, nullptr,
+                FAILED(D3DCompile(shader, sizeof(shader)-1, nullptr, macros, nullptr,
                                   i ? "writeUV" : "writeY", "cs_5_0", 0, 0, &code, &errors)) ||
                 FAILED(dev->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(),
                                                 nullptr, &cs[i]))) return false;
@@ -143,7 +169,7 @@ struct Session {
         init.version = NV_ENC_INITIALIZE_PARAMS_VER;
         init.encodeGUID = NV_ENC_CODEC_HEVC_GUID;
         // 高帧率时优先缩短同步编码时间，普通会话保留原画质预设。
-        init.presetGUID = fps >= 90 ? NV_ENC_PRESET_P1_GUID : NV_ENC_PRESET_P3_GUID;
+        init.presetGUID = fps >= 90 ? (detail ? NV_ENC_PRESET_P2_GUID : NV_ENC_PRESET_P1_GUID) : NV_ENC_PRESET_P3_GUID;
         init.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
         init.encodeWidth = init.darWidth = w;
         init.encodeHeight = init.darHeight = h;
@@ -167,9 +193,9 @@ struct Session {
         auto& vui = hevc.hevcVUIParameters;
         vui.videoSignalTypePresentFlag = vui.colourDescriptionPresentFlag = 1;
         vui.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED; vui.videoFullRangeFlag = 0;
-        vui.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT2020;
-        vui.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SMPTE2084;
-        vui.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_BT2020_NCL;
+        vui.colourPrimaries = sdr ? NV_ENC_VUI_COLOR_PRIMARIES_BT709 : NV_ENC_VUI_COLOR_PRIMARIES_BT2020;
+        vui.transferCharacteristics = sdr ? NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709 : NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SMPTE2084;
+        vui.colourMatrix = sdr ? NV_ENC_VUI_MATRIX_COEFFS_BT709 : NV_ENC_VUI_MATRIX_COEFFS_BT2020_NCL;
         vui.chromaSampleLocationFlag = 1;
         vui.chromaSampleLocationTop = vui.chromaSampleLocationBot = 1;
         init.encodeConfig = &config;
@@ -224,8 +250,10 @@ struct Session {
         NV_ENC_SEI_PAYLOAD sei{24, 137, mastering};
         if (index % gop == 0) {
             pic.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
-            pic.codecPicParams.hevcPicParams.seiPayloadArray = &sei;
-            pic.codecPicParams.hevcPicParams.seiPayloadArrayCnt = 1;
+            if (!sdr) {
+                pic.codecPicParams.hevcPicParams.seiPayloadArray = &sei;
+                pic.codecPicParams.hevcPicParams.seiPayloadArrayCnt = 1;
+            }
         }
         auto result = api.nvEncEncodePicture(enc, &pic);
         NV_ENC_LOCK_BITSTREAM lock{};
@@ -246,9 +274,17 @@ struct Session {
 }
 
 extern "C" void* pd_hdr_create(ID3D11Device* dev, IDXGIOutput* output, uint32_t w,
-                              uint32_t h, uint32_t kbps, uint32_t fps) noexcept {
+                              uint32_t h, uint32_t kbps, uint32_t fps,
+                              uint32_t white, uint32_t paper, uint32_t peak, uint32_t target,
+                              bool sdr, bool detail) noexcept {
     try {
         auto s = std::make_unique<Session>();
+        s->sdr = sdr;
+        s->detail = detail;
+        s->white = white;
+        if (paper >= 80 && paper <= 300) s->paper = paper;
+        if (peak >= 250 && peak <= 4000) s->peak = peak;
+        if (target >= 250 && target <= 4000) s->target = target;
         if (s->setup(dev, output, w, h, kbps, fps)) return s.release();
     } catch (...) {}
     return nullptr;

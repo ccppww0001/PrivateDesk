@@ -14,7 +14,7 @@
 
 using Microsoft::WRL::ComPtr;
 #ifndef PD_CAPS_ONLY
-extern "C" void* pd_hdr_create(ID3D11Device*, IDXGIOutput*, uint32_t, uint32_t, uint32_t, uint32_t);
+extern "C" void* pd_hdr_create(ID3D11Device*, IDXGIOutput*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, bool, bool);
 extern "C" ID3D11Texture2D* pd_hdr_source(void*);
 extern "C" int pd_hdr_encode(void*, ID3D11Texture2D*, const uint8_t**, size_t*);
 extern "C" bool pd_hdr_bitrate(void*, uint32_t);
@@ -50,6 +50,10 @@ static bool query_av1(ID3D11Device* device) {
                     NVENCSTATUS status = av1 ? api.nvEncGetEncodeCaps(enc, NV_ENC_CODEC_AV1_GUID, &caps, &ten_bit) : NV_ENC_ERR_UNSUPPORTED_DEVICE;
                     std::printf("AV1 codec=%d 10bit_query_status=%d 10bit=%d\n", av1, int(status), ten_bit);
                     ok = av1 && status == NV_ENC_SUCCESS && ten_bit != 0;
+                    caps.capsToQuery = NV_ENC_CAPS_SUPPORT_YUV444_ENCODE;
+                    int yuv444 = 0;
+                    status = api.nvEncGetEncodeCaps(enc, NV_ENC_CODEC_HEVC_GUID, &caps, &yuv444);
+                    std::printf("HEVC 4:4:4 query=%d supported=%d\n", int(status), yuv444);
                 }
             }
             api.nvEncDestroyEncoder(enc);
@@ -130,7 +134,7 @@ static int check_desktop(ID3D11Device* device, IDXGIOutput6* output, const DXGI_
     texture->GetDesc(&d);
     std::printf("Desktop %ux%u DXGI format=%u\n", d.Width, d.Height, d.Format);
     if (d.Format != DXGI_FORMAT_R16G16B16A16_FLOAT) return 23;
-    auto enc = pd_hdr_create(device, output, d.Width, d.Height, 18000, 120);
+    auto enc = pd_hdr_create(device, output, d.Width, d.Height, 18000, 120, 0, 0, 0, 0, false, false);
     if (!enc) return 24;
     const uint8_t* bytes = nullptr;
     size_t n = 0;
@@ -205,7 +209,11 @@ int main(int argc, char** argv) {
             D3D11_SUBRESOURCE_DATA data{}; data.pSysMem = pixels.data(); data.SysMemPitch = width * 8;
             ComPtr<ID3D11Texture2D> texture;
             if (FAILED(device->CreateTexture2D(&td, &data, &texture))) { std::printf("texture creation failed\n"); return 3; }
-            void* encoder = pd_hdr_create(device.Get(), output.Get(), width, height, 4000, fps);
+            const bool sdr = argc > 2 && std::strcmp(argv[2], "sdr") == 0;
+            const bool adapt = argc > 2 && std::strcmp(argv[2], "adapt") == 0;
+            if (adapt) desc.MaxLuminance = 410;
+            void* encoder = pd_hdr_create(device.Get(), output.Get(), width, height, 4000, fps,
+                220, adapt ? 140 : 0, adapt ? 410 : 0, adapt ? 600 : 0, sdr, true);
             if (!encoder) { std::printf("encoder creation failed\n"); return 4; }
             const char* path = argc > 1 ? argv[1] : "hdr10-smoke.hevc";
             std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -220,7 +228,7 @@ int main(int argc, char** argv) {
                 if (key == 1) {
                     ++keys;
                     std::printf("key frame %u, bytes=%zu VPS=%d SPS=%d PPS=%d SEI=%d IDR=%d\n", frame, size, nals[32], nals[33], nals[34], nals[39], nals[19] || nals[20]);
-                    if (!(nals[32] && nals[33] && nals[34] && has_mastering_display_sei(bytes, size, desc) && (nals[19] || nals[20]))) { pd_hdr_destroy(encoder); return 7; }
+                    if (!(nals[32] && nals[33] && nals[34] && (sdr ? !nals[39] : has_mastering_display_sei(bytes, size, desc)) && (nals[19] || nals[20]))) { pd_hdr_destroy(encoder); return 7; }
                 } else if (key == 0) ++deltas;
                 else { pd_hdr_destroy(encoder); return 8; }
                 file.write(reinterpret_cast<const char*>(bytes), size);

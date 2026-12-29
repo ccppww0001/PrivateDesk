@@ -50,7 +50,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     private class Session(
         val peer: String, val display: Int, val width: Int, val height: Int,
         val texture: TextureRegistry.SurfaceTextureEntry, val surface: Surface,
-        val allowHdr: Boolean
+        val allowHdr: Boolean, val sdr10: Boolean
     ) {
         val queue = ArrayDeque<Packet>()
         val inputs = ArrayDeque<Int>()
@@ -69,6 +69,9 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         var lowLatencyRequested = false
         var vendorParameters = emptyList<String>()
         var decoderHdr10 = false
+        var main10 = false
+        var outputColor = ""
+        var headroom = 0f
         var hdrOffered = false
         @Volatile var hdrOutputVerified = false
         @Volatile var hdrRendered = false
@@ -91,6 +94,10 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
                 val view = SurfaceView(context)
                 val owner = current
+                // 仅对本次原生显示层请求亮度比例，系统仍决定实际亮度。
+                if (Build.VERSION.SDK_INT >= 35 && owner != null && owner.headroom > 1f) {
+                    view.setDesiredHdrHeadroom(owner.headroom)
+                }
                 hdrView = view
                 view.holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -136,7 +143,13 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                     if (closed || Build.VERSION.SDK_INT < 23 || peer == null || display == null || width == null || height == null || width <= 0 || height <= 0) {
                         result.success("failed")
                     } else {
-                        val started = start(peer, display, width, height, call.argument<Boolean>("allowHdr") != false)
+                        val started = start(peer, display, width, height, call.argument<Boolean>("allowHdr") != false, call.argument<Boolean>("sdr10") == true)
+                        if (started) {
+                            val white = call.argument<Int>("white") ?: 0
+                            val target = call.argument<Int>("target") ?: 0
+                            current?.headroom = if (white in 80..240 && target in 250..2000)
+                                target.toFloat() / white else 0f
+                        }
                         result.success(when {
                             !started -> "failed"
                             current?.reused == true -> "reused"
@@ -150,7 +163,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         }
     }
 
-    private fun start(peer: String, display: Int, width: Int, height: Int, allowHdr: Boolean): Boolean {
+    private fun start(peer: String, display: Int, width: Int, height: Int, allowHdr: Boolean, sdr10: Boolean): Boolean {
         val old = current
         if (old != null && !old.failed && old.peer == peer && old.display == display && old.width == width && old.height == height) return true
         if (old != null) stop()
@@ -158,7 +171,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             val texture = engine.renderer.createSurfaceTexture()
             try {
                 texture.surfaceTexture().setDefaultBufferSize(width, height)
-                val session = Session(peer, display, width, height, texture, Surface(texture.surfaceTexture()), allowHdr)
+                val session = Session(peer, display, width, height, texture, Surface(texture.surfaceTexture()), allowHdr, sdr10)
                 // 菜单动画也会重绘同一张纹理，只统计新视频缓冲区的时间戳。
                 val surfaceTexture = texture.surfaceTexture()
                 var lastTimestamp = 0L
@@ -233,7 +246,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
     fun submit(peer: String, display: Int, codec: Int, key: Boolean, data: ByteArray): Boolean {
         val session = current ?: synchronized(lock) {
             current ?: run {
-                if (peer != preparingPeer || (codec != 264 && codec != 265 && codec != 26510)) return false
+                if (peer != preparingPeer || (codec != 264 && codec != 265 && codec != 26510 && codec != 26511)) return false
                 if (key) {
                     startup.clear()
                     preparingDisplay = display
@@ -253,7 +266,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             fail(session, "软件解码")
             return false
         }
-        if (codec != 264 && codec != 265 && codec != 26510) return false
+        if (codec != 264 && codec != 265 && codec != 26510 && codec != 26511) return false
         synchronized(lock) {
             if (session.waitingForKey && !key) return true
             if (session.queue.size >= 8) {
@@ -402,10 +415,13 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                 main.post {
                     if (current === session && !session.failed) {
                         // 每个显示器独立探测，旧屏失败只结束原来的解码会话。
-                        if (!session.hdrOffered && session.allowHdr && session.codecType == 265 &&
+                        // 十位普通画面只要求解码器支持 Main10，不要求屏幕具备 HDR。
+                        if (!session.hdrOffered && session.codecType == 265 &&
+                            ((session.sdr10 && session.main10 && Build.VERSION.SDK_INT >= 24) ||
+                            (!session.sdr10 && session.allowHdr &&
                             session.decoderHdr10 && Build.VERSION.SDK_INT >= 26 &&
                             window.decorView.display?.hdrCapabilities?.supportedHdrTypes
-                                ?.contains(android.view.Display.HdrCapabilities.HDR_TYPE_HDR10) == true) {
+                                ?.contains(android.view.Display.HdrCapabilities.HDR_TYPE_HDR10) == true))) {
                             session.hdrOffered = true
                             FFI.setPrivateDeskHdrCapability(session.peer, true)
                         }
@@ -420,7 +436,35 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         }
 
         override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
-            if (!active(codec) || session.codecType != 26510) return
+            if (!active(codec)) return
+            if (session.codecType != 26510) {
+                if (Build.VERSION.SDK_INT < 24) return
+                fun field(key: String) = if (format.containsKey(key)) format.getInteger(key) else -1
+                val standard = field(MediaFormat.KEY_COLOR_STANDARD)
+                val range = field(MediaFormat.KEY_COLOR_RANGE)
+                val transfer = field(MediaFormat.KEY_COLOR_TRANSFER)
+                val name = when (standard) {
+                    MediaFormat.COLOR_STANDARD_BT709 -> "BT.709"
+                    MediaFormat.COLOR_STANDARD_BT601_NTSC, MediaFormat.COLOR_STANDARD_BT601_PAL -> "BT.601"
+                    MediaFormat.COLOR_STANDARD_BT2020 -> "BT.2020"
+                    else -> "?"
+                }
+                val limits = when (range) {
+                    MediaFormat.COLOR_RANGE_LIMITED -> "limited"
+                    MediaFormat.COLOR_RANGE_FULL -> "full"
+                    else -> "?"
+                }
+                session.outputColor = "$name · $limits · " + when (transfer) {
+                    MediaFormat.COLOR_TRANSFER_SDR_VIDEO -> "SDR"
+                    MediaFormat.COLOR_TRANSFER_ST2084 -> "PQ"
+                    else -> "?"
+                }
+                if (session.codecType == 26511 && (standard != MediaFormat.COLOR_STANDARD_BT709 ||
+                    range != MediaFormat.COLOR_RANGE_LIMITED || transfer != MediaFormat.COLOR_TRANSFER_SDR_VIDEO)) {
+                    fail(session, "十位普通画面色彩未确认")
+                }
+                return
+            }
             val verified = Build.VERSION.SDK_INT >= 24 &&
                 format.containsKey(MediaFormat.KEY_COLOR_STANDARD) &&
                 format.containsKey(MediaFormat.KEY_COLOR_TRANSFER) &&
@@ -461,6 +505,8 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             val caps = try { info.getCapabilitiesForType(mime) } catch (_: Exception) { continue }
             val supported = caps.videoCapabilities?.isSizeSupported(session.width, session.height) == true
             if (!supported) continue
+            val main10 = caps.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 }
+            if (type == 26511 && !main10) continue
             if (type == 26510 && caps.profileLevels.none {
                     it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
                         (Build.VERSION.SDK_INT >= 29 && it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
@@ -474,6 +520,12 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                         format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10)
                         format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
                         format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_ST2084)
+                        format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+                    }
+                    if (type == 26511 && Build.VERSION.SDK_INT >= 24) {
+                        format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)
+                        format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                        format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
                         format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                     }
                     stream.config.forEachIndexed { index, bytes ->
@@ -496,6 +548,8 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                     codec.start()
                     session.codec = codec
                     session.codecType = type
+                    session.main10 = main10
+                    session.outputColor = ""
                     session.hdrOutputVerified = false
                     session.decoder = info.name
                     session.lowLatencyAdvertised = lowLatency
@@ -512,7 +566,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
                     session.vendorParameters = if (Build.VERSION.SDK_INT >= 31) {
                         try { codec.supportedVendorParameters.toList() } catch (_: Exception) { emptyList() }
                     } else emptyList()
-                    session.decoderHdr10 = (type == 265 || type == 26510) && caps.profileLevels.any {
+                    session.decoderHdr10 = (type != 264) && caps.profileLevels.any {
                         it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
                             (Build.VERSION.SDK_INT >= 29 && it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
                     }
@@ -553,7 +607,7 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         }
         main.post {
             if (current === session) {
-                if (session.codecType == 26510 || session.hdrSurfaceRequested) {
+                if (session.hdrOffered || session.codecType == 26510 || session.hdrSurfaceRequested) {
                     FFI.setPrivateDeskHdrCapability(session.peer, false)
                     if (Build.VERSION.SDK_INT >= 26) originalColorMode?.let { window.colorMode = it; originalColorMode = null }
                 }
@@ -607,6 +661,9 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             "lowLatencyRequested" to session.lowLatencyRequested,
             "vendorParameters" to session.vendorParameters,
             "decoderHdr10" to session.decoderHdr10,
+            "sdr10" to (textureId >= 0 && session.codecType == 26511 && !session.failed),
+            "sdr10Selected" to session.sdr10,
+            "outputColor" to session.outputColor,
             "hdrAllowed" to session.allowHdr,
             "hdrOffered" to (session.hdrOffered && !session.failed),
             "hdrSurface" to (textureId >= 0 && session.codecType == 26510 && session.hdrOutputVerified),
@@ -621,6 +678,15 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
             "fps" to fps, "decodeMs" to decodeMs, "textureFps" to textureFps,
             "refreshHz" to (display?.refreshRate?.toInt() ?: 0))
         if (reason != null) event["reason"] = reason
+        if (textureId >= 0 && session.codecType == 26510 && session.hdrOutputVerified) {
+            val view = hdrView
+            if (view != null && view.width > 0 && view.height > 0) {
+                event["surfaceSize"] = "${session.width}×${session.height} → ${view.width}×${view.height}"
+            }
+            if (Build.VERSION.SDK_INT >= 34 && display?.isHdrSdrRatioAvailable == true) {
+                event["displayRatio"] = display.hdrSdrRatio.toDouble()
+            }
+        }
         channel.invokeMethod("onVideo", event)
     }
 }

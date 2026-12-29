@@ -3916,8 +3916,17 @@ impl LoginConfigHandler {
             &self.mark_unsupported,
         );
         #[cfg(target_os = "android")]
+        let ready = self.hdr10_ready() && decoding.ability_h265 > 0;
+        #[cfg(target_os = "android")]
+        let sdr10 = LocalConfig::get_option("pd-sdr10") == "Y";
+        #[cfg(target_os = "android")]
         let decoding = SupportedDecoding {
-            private_desk_hdr10: self.hdr10_ready() && decoding.ability_h265 > 0,
+            private_desk_hdr10: ready && !sdr10,
+            private_desk_sdr10: ready && sdr10,
+            desktop_white: LocalConfig::get_option("pd-white").parse().unwrap_or_default(),
+            source_peak: LocalConfig::get_option("pd-source").parse().unwrap_or_default(),
+            target_peak: LocalConfig::get_option("pd-target").parse().unwrap_or_default(),
+            desktop_detail: LocalConfig::get_option("pd-detail") == "Y",
             ..decoding
         };
         let mut misc = Misc::new();
@@ -4089,7 +4098,7 @@ pub fn start_video_thread<F, T>(
                                 let previous = surface.active;
                                 let accepted = surface.submit(&vf, !handler.record && !is_view_camera);
                                 // Main10 帧只交给原生显示层。失败时等待重新协商后的普通关键帧。
-                                if vf.private_desk_hdr10 && !accepted {
+                                if (vf.private_desk_hdr10 || vf.private_desk_sdr10) && !accepted {
                                     continue;
                                 }
                                 if previous != accepted {
@@ -4112,7 +4121,7 @@ pub fn start_video_thread<F, T>(
                                     }
                                 }
                                 // 初次接管时同一关键帧也交给软件画布，避免再次要求远端重建编码器。
-                                if accepted && (vf.private_desk_hdr10 || previous || !handler.first_frame) {
+                                if accepted && (vf.private_desk_hdr10 || vf.private_desk_sdr10 || previous || !handler.first_frame) {
                                     // 只计入接收统计，实际解码输出由 Surface 侧独立统计。
                                     video_callback(display, &mut handler.rgb, std::ptr::null_mut(), false);
                                     continue;

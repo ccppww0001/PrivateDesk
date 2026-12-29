@@ -695,14 +695,17 @@ fn run(vs: VideoService) -> ResultType<()> {
         }
     };
     #[cfg(all(windows, feature = "vram"))]
-    let hdr_requested = Encoder::hdr10_requested();
+    let hdr_requested = Encoder::main10_settings();
     #[cfg(all(windows, feature = "vram"))]
-    if hdr_requested && codec_format == CodecFormat::H265 && encoder.input_texture()
+    let mut desktop_detail = false;
+    #[cfg(all(windows, feature = "vram"))]
+    if hdr_requested.is_some() && codec_format == CodecFormat::H265 && encoder.input_texture()
         && vs.source.is_monitor() && !client_record && !record_incoming
     {
         // 先保留已可用的普通编码器，只有显示器和十位编码会话都就绪才替换。
         let fps = (1.0 / spf.as_secs_f64()).round().clamp(1.0, 240.0) as u32;
         if let Some(hdr) = c.try_hdr10(quality, fps) {
+            desktop_detail = hdr_requested.is_some_and(|v| v.4);
             encoder = hdr;
         }
     }
@@ -759,6 +762,10 @@ fn run(vs: VideoService) -> ResultType<()> {
         capture_width,
         capture_height,
     );
+    #[cfg(all(windows, feature = "vram"))]
+    {
+        static_refresh.desktop_detail = desktop_detail;
+    }
     let (mut second_instant, mut send_counter) = (Instant::now(), 0);
     #[cfg(windows)]
     let mut frame_clock = windows_frame_clock::FrameClock::new(Instant::now(), spf);
@@ -790,7 +797,7 @@ fn run(vs: VideoService) -> ResultType<()> {
             bail!("SWITCH");
         }
         #[cfg(all(windows, feature = "vram"))]
-        if hdr_requested != Encoder::hdr10_requested() {
+        if hdr_requested != Encoder::main10_settings() {
             bail!("SWITCH");
         }
         if codec_format != Encoder::negotiated_codec() {

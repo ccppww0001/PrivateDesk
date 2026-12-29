@@ -24,6 +24,9 @@ class _Canvas extends Fake implements CanvasModel {
 
   @override
   double getAdjustY() => 0;
+
+  @override
+  EdgeInsets canvasPadding(MediaQueryData media) => media.padding;
 }
 
 class _Input extends Fake implements InputModel {

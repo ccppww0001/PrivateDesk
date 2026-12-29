@@ -11,6 +11,8 @@ const IDD_IMPL_RUSTDESK: &str = "rustdesk_idd";
 const IDD_IMPL_AMYUNI: &str = "amyuni_idd";
 const IDD_PLUG_OUT_ALL_INDEX: i32 = -1;
 
+pub(crate) mod wireless;
+
 pub fn is_amyuni_idd() -> bool {
     IDD_IMPL == IDD_IMPL_AMYUNI
 }
@@ -48,6 +50,9 @@ pub fn get_platform_additions() -> serde_json::Map<String, serde_json::Value> {
         return map;
     }
     map.insert("idd_impl".into(), serde_json::json!(IDD_IMPL));
+    if is_amyuni_idd() && is_virtual_display_supported() {
+        map.insert("pd_wireless".into(), serde_json::json!(true));
+    }
     match IDD_IMPL {
         IDD_IMPL_RUSTDESK => {
             let virtual_displays = rustdesk_idd::get_virtual_displays();
@@ -122,6 +127,10 @@ pub fn plug_out_monitor_indices(
 }
 
 pub fn reset_all() -> ResultType<()> {
+    // 专属副屏由创建会话释放，避免最后一个连接清场时重复拔屏。
+    if wireless::active() {
+        return Ok(());
+    }
     match IDD_IMPL {
         IDD_IMPL_RUSTDESK => rustdesk_idd::reset_all(),
         IDD_IMPL_AMYUNI => amyuni_idd::reset_all(),

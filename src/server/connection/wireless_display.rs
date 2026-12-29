@@ -1,0 +1,169 @@
+use super::{
+    display_service,
+    virtual_display_manager::{self, wireless::Lease},
+    Connection, Message, PeerInfo,
+};
+use hbb_common::{bail, tokio::task::spawn_blocking, ResultType};
+use serde_derive::Deserialize;
+use serde_json::{json, Value};
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+enum Request {
+    Open,
+    Configure {
+        width: u32,
+        height: u32,
+        hz: u32,
+        dpi: u32,
+    },
+    Status,
+    Close,
+}
+
+fn execute(lease: &mut Option<Lease>, command: Request, allowed: bool) -> ResultType<()> {
+    // 权限撤销后仍允许会话释放自己创建的副屏，设备名和索引始终由主机确定。
+    if matches!(command, Request::Close) {
+        if let Some(screen) = lease.as_mut() {
+            screen.detach()?;
+        }
+        *lease = None;
+        return Ok(());
+    }
+    if !allowed {
+        bail!("Wireless display requires an encrypted session with keyboard and mouse control.");
+    }
+    match command {
+        Request::Open if lease.is_none() => *lease = Some(Lease::open()?),
+        Request::Configure {
+            width,
+            height,
+            hz,
+            dpi,
+        } => {
+            let Some(screen) = lease.as_mut() else {
+                bail!("Open a wireless display first.")
+            };
+            screen.configure(width, height, hz, dpi)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn snapshot(
+    lease: Option<&Lease>,
+    action: &str,
+    mut error: Option<String>,
+) -> ResultType<PeerInfo> {
+    let all = display_service::try_get_displays()?;
+    let primary = display_service::get_primary_2(&all);
+    let displays = display_service::update_sync_displays(&all);
+    let mut state = json!({});
+    if let Some(screen) = lease {
+        match screen.describe() {
+            Ok(detail) => state = detail,
+            Err(err) => {
+                error.get_or_insert_with(|| err.to_string());
+            }
+        }
+    }
+    let index = lease.and_then(|screen| {
+        displays
+            .iter()
+            .position(|d| d.online && screen.matches(&d.name))
+    });
+    if lease.is_some() && index.is_none() && error.is_none() {
+        error = Some("Display capture is not ready. Refresh the display list.".into());
+    }
+    state["active"] = json!(lease.is_some());
+    state["index"] = json!(index.map(|i| i as i32).unwrap_or(-1));
+    state["primary"] = json!(primary);
+    state["action"] = json!(action);
+    if let Some(reason) = error {
+        state["error"] = Value::String(reason);
+    }
+    let mut additions = virtual_display_manager::get_platform_additions();
+    additions.insert("pd_screen".into(), state);
+    Ok(PeerInfo {
+        displays,
+        platform_additions: serde_json::to_string(&additions)?,
+        ..Default::default()
+    })
+}
+
+impl Connection<'_> {
+    pub(super) async fn handle_wireless_display(&mut self, request: String) {
+        if request.len() > 256 || !self.is_authed_remote_conn() {
+            return;
+        }
+        let Ok(command) = serde_json::from_str::<Request>(&request) else {
+            return;
+        };
+        let action = match &command {
+            Request::Open => "open",
+            Request::Close => "close",
+            Request::Status => "status",
+            Request::Configure { .. } => "configure",
+        };
+        let allowed = self.stream.is_secured()
+            && self.peer_keyboard_enabled()
+            && !self.view_camera
+            && self.privacy_preparation.is_none()
+            && virtual_display_manager::is_amyuni_idd()
+            && virtual_display_manager::is_virtual_display_supported()
+            && crate::platform::is_installed()
+            && crate::platform::windows::is_self_service_running();
+        let mut lease = self.wireless_display.take();
+        let result = spawn_blocking(move || {
+            let error = execute(&mut lease, command, allowed)
+                .err()
+                .map(|err| err.to_string());
+            let reply = snapshot(lease.as_ref(), action, error);
+            (lease, reply)
+        })
+        .await;
+        let reply = match result {
+            Ok((lease, reply)) => {
+                self.wireless_display = lease;
+                reply
+            }
+            Err(err) => Err(err.into()),
+        };
+        // 只向发起连接发送副屏状态，普通显示器列表依旧由显示服务同步。
+        let mut msg = Message::new();
+        match reply {
+            Ok(info) => msg.set_peer_info(info),
+            Err(err) => msg.set_message_box(base::message_proto::MessageBox {
+                msgtype: "nook-nocancel-hasclose".into(),
+                title: "Virtual display".into(),
+                text: err.to_string(),
+                ..Default::default()
+            }),
+        }
+        self.send(msg).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wireless_requires_control_and_cannot_configure_an_unowned_screen() {
+        let mut lease = None;
+        assert!(execute(&mut lease, Request::Open, false).is_err());
+        assert!(execute(
+            &mut lease,
+            Request::Configure {
+                width: 1920,
+                height: 1080,
+                hz: 60,
+                dpi: 100,
+            },
+            true
+        )
+        .is_err());
+        assert!(execute(&mut lease, Request::Close, false).is_ok());
+    }
+}

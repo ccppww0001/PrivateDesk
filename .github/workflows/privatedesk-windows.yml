@@ -26,7 +26,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = 6969ace0ceba18566287330c2684d64eb6b1e550
+          # 仅复用原有 session_set_common 参数，接口签名保持一致。
+          test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = cf93f613481873c95022c80446ea50d6477ac8d3
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17888474612/zip" > bridge.zip
           echo 'd337f4a01779087021c8eb811b8bd09541efa4b97cf9006503f905721c6ce7ee  bridge.zip' | sha256sum -c -
           python -m zipfile -e bridge.zip .
@@ -128,3 +129,12 @@ jobs:
           name: PrivateDesk-windows-x64
           path: flutter/build/windows/x64/runner/Release/
           if-no-files-found: error
+
+      - name: Verify display controls on disposable Windows runner
+        shell: pwsh
+        run: |
+          # 测试使用与客户端同一份签名包，只在一次性构建机上创建设备。
+          $deps = 'target/release/deps'
+          Copy-Item 'flutter/build/windows/x64/runner/Release/usbmmidd_v2' $deps -Recurse
+          cargo test --locked --release --lib --features flutter,hwcodec,vram -- wireless_ virtual_screen_defaults mode_one_covers extend_then_restore --include-ignored --test-threads=1 --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

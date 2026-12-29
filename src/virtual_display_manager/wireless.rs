@@ -1,0 +1,152 @@
+//! 无线副屏只接管本连接新建的唯一一块 Amyuni 显示器。
+use super::{amyuni_idd, windows, AMYUNI_IDD_DEVICE_STRING};
+use hbb_common::{bail, log, ResultType};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+mod dpi;
+mod modes;
+
+// 驱动只提供“移除一块屏幕”，没有按设备名拔出的接口。
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
+pub(crate) struct Lease {
+    name: String,
+    restore_scale: Option<u32>,
+}
+
+impl Lease {
+    pub(crate) fn open() -> ResultType<Self> {
+        if ACTIVE
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            bail!("A wireless display is already in use.");
+        }
+        let mut lease = Self {
+            name: String::new(),
+            restore_scale: None,
+        };
+        if crate::privacy_mode::is_in_privacy_mode() || amyuni_idd::get_monitor_count() != 0 {
+            bail!("Exit privacy mode and disconnect existing virtual displays first.");
+        }
+        // 复用已签名驱动的安装和首帧稳定检查，不执行隐私模式的主屏切换和物理屏禁用。
+        if amyuni_idd::prepare_privacy_monitor(|| false)?.is_none() {
+            bail!("Another virtual display is already attached.");
+        }
+        let names = windows::get_device_names(Some(AMYUNI_IDD_DEVICE_STRING));
+        let [device] = names.as_slice() else {
+            bail!("Cannot identify a single new wireless display.");
+        };
+        lease.name = device.trim_end_matches('\0').to_owned();
+        modes::verify_extended(&lease.name)?;
+        let current = modes::describe(&lease.name)?;
+        if current["width"] != 1920 || current["height"] != 1080 {
+            modes::apply(&lease.name, 1920, 1080, 0)?;
+        }
+        modes::verify_extended(&lease.name)?;
+        Ok(lease)
+    }
+
+    pub(crate) fn matches(&self, name: &str) -> bool {
+        name.trim_end_matches('\0').eq_ignore_ascii_case(&self.name)
+    }
+
+    pub(crate) fn describe(&self) -> ResultType<Value> {
+        modes::verify_extended(&self.name)?;
+        let mut data = modes::describe(&self.name)?;
+        let (current, choices) = dpi::options(&self.name).unwrap_or_default();
+        data["dpi"] = json!(current);
+        data["scales"] = json!(choices);
+        Ok(data)
+    }
+
+    pub(crate) fn configure(
+        &mut self,
+        width: u32,
+        height: u32,
+        hz: u32,
+        scale: u32,
+    ) -> ResultType<()> {
+        let previous = self.describe()?;
+        if previous["width"] != width || previous["height"] != height || previous["hz"] != hz {
+            modes::apply(&self.name, width, height, hz)?;
+            modes::verify_extended(&self.name)?;
+        }
+        if scale > 0 && previous["dpi"] != scale {
+            let (before, _) = dpi::options(&self.name)?;
+            self.restore_scale.get_or_insert(before);
+            dpi::set(&self.name, scale)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn detach(&mut self) -> ResultType<()> {
+        if self.name.is_empty() || !amyuni_idd::is_my_display(&self.name) {
+            self.name.clear();
+            return Ok(());
+        }
+        if windows::get_device_names(None).len() < 2 || amyuni_idd::get_monitor_count() != 1 {
+            bail!("The wireless display cannot be removed safely after a topology change.");
+        }
+        if let Some(scale) = self.restore_scale.take() {
+            if let Err(e) = dpi::set(&self.name, scale) {
+                log::warn!("Could not restore wireless display scaling: {}", e);
+            }
+        }
+        amyuni_idd::recover_privacy_monitor(&self.name)?;
+        self.name.clear();
+        Ok(())
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Err(err) = self.detach() {
+            log::warn!("Could not release wireless display: {}", err);
+        }
+        ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "Installs the signed Amyuni driver on a disposable Windows runner"]
+    fn extend_then_restore() -> ResultType<()> {
+        if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+            bail!("Requires a disposable hosted runner");
+        }
+        let before = windows::get_device_names(None);
+        assert!(!before.is_empty());
+        assert_eq!(amyuni_idd::get_monitor_count(), 0);
+        let mut lease = Lease::open()?;
+        assert!(Lease::open().is_err());
+        let during = windows::get_device_names(None);
+        assert_eq!(during.len(), before.len() + 1);
+        assert!(before.iter().all(|name| during.contains(name)));
+        let info = lease.describe()?;
+        assert_eq!(info["width"], 1920);
+        assert_eq!(info["height"], 1080);
+        assert!(lease.configure(1, 1, 1, 0).is_err());
+        lease.configure(1600, 900, 0, 0)?;
+        let info = lease.describe()?;
+        assert_eq!(info["width"], 1600);
+        assert_eq!(info["height"], 900);
+        println!(
+            "Extended desktop verified. Mode count {}, scale count {}",
+            info["modes"].as_array().map_or(0, Vec::len),
+            info["scales"].as_array().map_or(0, Vec::len)
+        );
+        drop(lease);
+        assert_eq!(amyuni_idd::get_monitor_count(), 0);
+        assert_eq!(windows::get_device_names(None), before);
+        Ok(())
+    }
+}

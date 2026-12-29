@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/shortcut_constants.dart';
 import 'package:flutter_hbb/mobile/widgets/android_quality_monitor.dart';
+import 'package:flutter_hbb/mobile/widgets/wireless_display.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_direct_touch.dart';
 import 'package:flutter_hbb/mobile/widgets/edge_toolbar_button.dart';
@@ -2017,6 +2018,32 @@ void showOptions(
         onTap: () {
           close();
           virtualDisplayMenu.onPressed?.call();
+        },
+      ));
+    }
+    if (pi.platform == kPeerPlatformWindows && pi.platformAdditions['pd_wireless'] == true) {
+      popupDialogMenus.add(ListTile(
+        contentPadding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        title: Text(androidSessionChinese ? '无线副屏' : 'Wireless display'),
+        onTap: () {
+          close();
+          gFFI.dialogManager.show((setState, closeDialog, dialogContext) =>
+              CustomAlertDialog(
+                title: Text(androidSessionChinese ? '无线副屏' : 'Wireless display'),
+                content: WirelessDisplayDialog(
+                  ffi: gFFI,
+                  onDismiss: closeDialog,
+                  onSelectDisplay: (index) async {
+                    if (index < 0 || index >= gFFI.ffiModel.pi.displays.length) return;
+                    if (androidVideo.enabled) {
+                      await androidVideo.restartVideo(display: index);
+                    } else {
+                      openMonitorInTheSameTab(index, gFFI, gFFI.ffiModel.pi);
+                    }
+                  },
+                ),
+              ));
         },
       ));
     }

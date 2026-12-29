@@ -881,6 +881,8 @@ message Misc {
     // is rebuilt, and held again, the next time it is shown, before any connection names it
     // by id again, so the shape just selected is always there to give.
     uint64 request_cursor_data = 39;
+    // 仅在被控端声明 pd_wireless 后使用，旧版不会把请求当成拔出显示器。
+    string wireless_display = 1001;
   }
 }
 

@@ -74,7 +74,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = 6969ace0ceba18566287330c2684d64eb6b1e550
+          # 仅复用原有 session_set_common 参数，接口签名保持一致。
+          test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = cf93f613481873c95022c80446ea50d6477ac8d3
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17888474612/zip" > bridge.zip
           echo 'd337f4a01779087021c8eb811b8bd09541efa4b97cf9006503f905721c6ce7ee  bridge.zip' | sha256sum -c -
           unzip -o bridge.zip
@@ -155,7 +156,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = 6969ace0ceba18566287330c2684d64eb6b1e550
+          # 仅复用原有 session_set_common 参数，接口签名保持一致。
+          test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = cf93f613481873c95022c80446ea50d6477ac8d3
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17888474612/zip" > bridge.zip
           echo 'd337f4a01779087021c8eb811b8bd09541efa4b97cf9006503f905721c6ce7ee  bridge.zip' | sha256sum -c -
           unzip -o bridge.zip
@@ -163,7 +165,7 @@ jobs:
 
       - name: Test Android gestures, toolbar and quality monitor
         working-directory: flutter
-        run: flutter test test/android_direct_touch_test.dart test/android_quality_monitor_test.dart
+        run: flutter test test/android_direct_touch_test.dart test/android_quality_monitor_test.dart test/wireless_display_options_test.dart test/floating_mouse_cursor_offset_test.dart test/download_path_test.dart
 
       - name: Restore matching Android native core
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c

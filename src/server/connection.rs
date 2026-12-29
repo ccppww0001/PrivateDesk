@@ -78,6 +78,8 @@ pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
 #[cfg(target_os = "linux")]
 mod linux_terminal;
 mod trusted_devices;
+#[cfg(windows)]
+mod wireless_display;
 
 const FAILURE_IDX_ID_WHITELIST: usize = 2;
 // How long a rejection counts, so also how long a blocked address stays blocked. Longer
@@ -410,6 +412,8 @@ pub struct Connection<'a> {
     recording: bool,
     block_input: bool,
     privacy_mode: bool,
+    #[cfg(windows)]
+    wireless_display: Option<virtual_display_manager::wireless::Lease>,
     // Dropping the receiver cancels the pending activation.
     #[cfg(windows)]
     privacy_preparation: Option<(
@@ -656,6 +660,8 @@ impl Connection<'_> {
             privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
             #[cfg(windows)]
             privacy_preparation: None,
+            #[cfg(windows)]
+            wireless_display: None,
             control_permissions,
             last_test_delay: None,
             network_delay: 0,
@@ -4077,6 +4083,10 @@ impl Connection<'_> {
                         self.capture_displays(&add, &sub, &set).await;
                     }
                     #[cfg(windows)]
+                    Some(misc::Union::WirelessDisplay(request)) => {
+                        self.handle_wireless_display(request).await;
+                    }
+                    #[cfg(windows)]
                     Some(misc::Union::ToggleVirtualDisplay(t)) => {
                         if !self.view_camera {
                             self.toggle_virtual_display(t).await;
@@ -4973,6 +4983,10 @@ impl Connection<'_> {
             msg_out
         };
 
+        if virtual_display_manager::wireless::active() {
+            self.send(make_msg("Disconnect the wireless display first.".to_owned())).await;
+            return;
+        }
         if t.on {
             if !virtual_display_manager::is_virtual_display_supported() {
                 self.send(make_msg("idd_not_support_under_win10_2004_tip".to_string()))
@@ -5390,6 +5404,15 @@ impl Connection<'_> {
         }
 
         #[cfg(windows)]
+        if virtual_display_manager::wireless::active() {
+            self.send(crate::common::make_privacy_mode_msg_with_details(
+                back_notification::PrivacyModeState::PrvOnFailed,
+                "Disconnect the wireless display first.".to_owned(),
+                impl_key,
+            )).await;
+            return;
+        }
+        #[cfg(windows)]
         let prepared_display = match self.poll_privacy_preparation(&impl_key) {
             Ok(std::task::Poll::Pending) => return,
             Ok(std::task::Poll::Ready(display)) => display,
@@ -5559,6 +5582,13 @@ impl Connection<'_> {
             return;
         }
         self.closed = true;
+        #[cfg(windows)]
+        if let Some(lease) = self.wireless_display.take() {
+            // 清理在阻塞线程执行，连接被取消时仍由租约析构负责拔屏。
+            if let Err(err) = hbb_common::tokio::task::spawn_blocking(move || drop(lease)).await {
+                log::error!("Wireless display cleanup failed: {}", err);
+            }
+        }
         #[cfg(windows)]
         self.privacy_preparation.take();
         // If voice A,B -> C, and A,B has voice call
@@ -6474,6 +6504,7 @@ impl Connection<'_> {
             Some(misc::Union::ClientRecordStatus(_)) => "misc.client_record_status",
             Some(misc::Union::TogglePrivacyMode(_)) => "misc.toggle_privacy_mode",
             Some(misc::Union::ToggleVirtualDisplay(_)) => "misc.toggle_virtual_display",
+            Some(misc::Union::WirelessDisplay(_)) => "misc.wireless_display",
             Some(misc::Union::SelectedSid(_)) => "misc.selected_sid",
             Some(misc::Union::ChangeResolution(_)) => "misc.change_resolution",
             Some(misc::Union::ChangeDisplayResolution(_)) => "misc.change_display_resolution",

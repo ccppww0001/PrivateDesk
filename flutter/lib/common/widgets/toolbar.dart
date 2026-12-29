@@ -12,6 +12,8 @@ import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/shortcut_model.dart';
+import 'package:flutter_hbb/mobile/widgets/android_quality_monitor.dart';
+import 'package:flutter_hbb/mobile/widgets/wireless_display.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1582,7 +1584,31 @@ List<Widget> getVirtualDisplayMenuChildren(
             child: Text(translate('Plug out all')),
           )),
     ];
+    if (isDesktop && pi.platformAdditions['pd_wireless'] == true) {
+      children.add(_wirelessDisplayMenuButton(ffi));
+    }
     return children;
   }
   return [];
+}
+
+Widget _wirelessDisplayMenuButton(FFI ffi) {
+  return MenuButton(
+    onPressed: () {
+      ffi.dialogManager.show((setState, close, context) => CustomAlertDialog(
+            title: Text(androidSessionChinese ? '无线副屏' : 'Wireless display'),
+            content: WirelessDisplayDialog(
+              ffi: ffi,
+              onDismiss: close,
+              onSelectDisplay: (index) async {
+                if (index >= 0 && index < ffi.ffiModel.pi.displays.length) {
+                  openMonitorInTheSameTab(index, ffi, ffi.ffiModel.pi);
+                }
+              },
+            ),
+          ));
+    },
+    ffi: ffi,
+    child: Text(androidSessionChinese ? '无线副屏' : 'Wireless display'),
+  );
 }

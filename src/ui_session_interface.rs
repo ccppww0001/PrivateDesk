@@ -451,6 +451,15 @@ impl<T: InvokeUiSession> Session<T> {
         }
     }
 
+    #[cfg(feature = "flutter")]
+    pub fn request_wireless_display(&self, value: String) {
+        let mut misc = Misc::new();
+        misc.set_wireless_display(value);
+        let mut msg = Message::new();
+        msg.set_misc(misc);
+        self.send(Data::Message(msg));
+    }
+
     pub fn toggle_virtual_display(&self, index: i32, on: bool) {
         let mut misc = Misc::new();
         misc.set_toggle_virtual_display(ToggleVirtualDisplay {

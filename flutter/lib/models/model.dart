@@ -1752,6 +1752,8 @@ class FfiModel with ChangeNotifier {
     } else {
       try {
         final updateJson = json.decode(updateData) as Map<String, dynamic>;
+        // 仅副屏状态事件唤醒设置菜单；相同状态也用于结束请求等待。
+        final wirelessScreenUpdate = updateJson.containsKey('pd_screen');
         for (final key in updateJson.keys) {
           _pi.platformAdditions[key] = updateJson[key];
         }
@@ -1763,6 +1765,7 @@ class FfiModel with ChangeNotifier {
         if (!updateJson.containsKey(kPlatformAdditionsAmyuniVirtualDisplays)) {
           _pi.platformAdditions.remove(kPlatformAdditionsAmyuniVirtualDisplays);
         }
+        if (wirelessScreenUpdate) notifyListeners();
       } catch (e) {
         debugPrint('Failed to decode platformAdditions $e');
       }

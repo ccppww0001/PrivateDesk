@@ -29,7 +29,7 @@ jobs:
           test "$(git rev-parse HEAD:src/flutter_ffi.rs)" = 6969ace0ceba18566287330c2684d64eb6b1e550
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17888474612/zip" > bridge.zip
           echo 'd337f4a01779087021c8eb811b8bd09541efa4b97cf9006503f905721c6ce7ee  bridge.zip' | sha256sum -c -
-          unzip -o bridge.zip
+          python -m zipfile -e bridge.zip .
           rm bridge.zip
 
       - name: Install LLVM

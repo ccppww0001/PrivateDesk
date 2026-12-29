@@ -2,7 +2,9 @@
 
 **双指滚文档，长按拖文件，捏合看细节。把 Windows 桌面放进安卓手机和平板。**
 
-PrivateDesk 基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/c8fcee54fa301850cbe22190e0c2dc38ba4f67bf)，让你离开电脑以后，仍能用手指把鼠标平时做的事做完。它保留 RustDesk 的连接方式和自建服务支持，重新设计了安卓控制 Windows 的手势，并把十位视频、HDR10 和分段帧率监测带到移动端。
+PrivateDesk 基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/c8fcee54fa301850cbe22190e0c2dc38ba4f67bf)，专为安卓手机和平板远控 Windows 打磨。它沿用 RustDesk 的连接方式和自建服务支持，重点改进手势、操作响应和高帧率显示。
+
+**在项目使用者的实际对比中，PrivateDesk 比原版 RustDesk 更跟手，连续滚动时帧率更高、画面更流畅。** 最容易感受到差别的场景是快速翻动长文档、连续拖动窗口，以及把光标微调到一条很窄的窗口边框上。
 
 [下载 0.93](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.93)　·　[手势速查](#手势速查)　·　[画质设置](#画质设置)　·　[构建与验证](docs/PrivateDesk-build.md)　·　[反馈问题](https://github.com/ccppww0001/PrivateDesk/issues)
 
@@ -18,7 +20,7 @@ PrivateDesk 基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/c8
 
 首次连接 Windows，PrivateDesk 发布页的安卓包在没有显式偏好时默认使用**触屏模式**。想在小屏幕上精确点中窗口边框，可以从会话工具栏切换到**鼠标模式**，把手机当作触控板。
 
-| 想做什么 | 触屏模式 · 直接点目标 | 鼠标模式 · 先移动光标 |
+| 操作 | 触屏模式 · 直接点目标 | 鼠标模式 · 先移动光标 |
 | --- | --- | --- |
 | 左键单击 | 单指轻点目标 | 单指轻点，在光标处单击 |
 | 左键拖动 | 单指按下后直接移动 | 单指长按后移动，或双击后拖动 |
@@ -41,8 +43,17 @@ PrivateDesk 基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/c8
 | 滚动长文档 | 三指纵滑发送滚轮，双指移动平移画布 | **双指纵滑发送滚轮**，两种操作模式通用，减少与三指截图的冲突 |
 | 触屏模式的长按 | 触发一次右键点击 | 按住右键直到抬手，支持 **Windows 右键拖放** |
 | 鼠标模式的长按 | 右键点击，双击后移动可拖动 | 长按直接按住左键，双指轻点右键，保留双击拖动。细微移动保留起步位移 |
-| 高帧率 | 自定义目标最高每秒 120 帧 | 同样最高 **每秒 120 帧**。Windows 按固定时间轴调度，安卓分开统计接收、解码和纹理取用 |
+| 连续操作的响应 | 上一个手势结束后，紧接着的单指移动可能进入 200 毫秒等待 | 鼠标模式抬手即重置。再次滑动时光标更快起步，小幅微调也保留最初的位移 |
+| 每秒 120 帧目标下的 Windows 调度 | 本机平均每秒 115.65 次 | 本机平均 **每秒 119.99 次**，更接近目标节奏。连续滚动时，画面更新更连贯 |
 | Windows 高动态范围桌面 | 浮点采集后按系统白点转换为普通画面 | 可保留浮点高光，传输 **十位 HDR10**，也可选十位标准动态范围，按设备校准亮度 |
+
+### 连续动作更跟手，窗口停下后更快看清小字
+
+- **挪动光标时**，手指反复抬起、落下、微调，鼠标模式省去了原版在特定手势衔接处的等待。对准表格单元格、选中文字和调整窗口宽度时，第一小段位移也算数。
+- **快速滚动时**，Windows 端减少了每帧计时误差的累积。两版的设置上限都是每秒 120 帧。在同一台 Windows 电脑上交替运行两种调度逻辑，各测三轮、每轮 360 次，PrivateDesk 平均每秒多调度约 **4.34 次**。
+- **停下阅读时**，开启十位文字优先后，首次静止补帧的等待门槛从原版的 100 毫秒缩短到最快约 **16.7 毫秒**。窗口刚停下，编码器就能更早补足笔画细节。
+
+流畅度与跟手感来自实际使用反馈。上表的调度测试只计 Windows 循环节奏，未包含采集、编码、网络和手机显示。手势等待与补帧门槛分别对应输入、画面恢复两个环节，端到端操作延迟仍需在同一设备和网络下单独测量。
 
 可直接对照原版的[手势帮助](https://github.com/rustdesk/rustdesk/blob/c8fcee54fa301850cbe22190e0c2dc38ba4f67bf/flutter/lib/mobile/widgets/gesture_help.dart)、[输入处理](https://github.com/rustdesk/rustdesk/blob/c8fcee54fa301850cbe22190e0c2dc38ba4f67bf/flutter/lib/common/widgets/remote_input.dart)、[帧率设置](https://github.com/rustdesk/rustdesk/blob/c8fcee54fa301850cbe22190e0c2dc38ba4f67bf/src/server/video_qos.rs)和[浮点桌面转换](https://github.com/rustdesk/rustdesk/blob/c8fcee54fa301850cbe22190e0c2dc38ba4f67bf/libs/scrap/src/dxgi/hdr.rs)，以及本项目的[手势实现](flutter/lib/mobile/widgets/android_direct_touch.dart)和[手势回归测试](flutter/test/android_direct_touch_test.dart)。
 
@@ -73,7 +84,7 @@ PrivateDesk 使用独立的发布编号，0.93 应用内仍显示上游 RustDesk
 
 传输采用 4:2:0 色度采样。十位提高颜色精度，单像素彩色细线仍可能混色。下载[色彩对照页](docs/PrivateDesk-color-check.html)后在 Windows 端用浏览器打开，可以测试蓝紫交界、中文小字、灰阶和白窗移走后的背景。详见[显示与亮度校准](docs/PrivateDesk-HDR10.md)。
 
-### 文字优先能改善多少？
+### 文字优先让小字更快恢复清晰
 
 用一张包含 16 像素微软雅黑小字的 2560 × 1440 合成桌面，在同一块 NVIDIA 显卡上连续编码 30 帧，再独立解码。目标为每秒 120 帧。下表比较文字区域相对原图的十位亮度平均绝对误差，数值越小，笔画越接近原图。
 
@@ -84,7 +95,7 @@ PrivateDesk 使用独立的发布编号，0.93 应用内仍显示上游 RustDesk
 
 在这个样本上，第 6 帧误差降低约 **49%**，第 30 帧降低约 **64%**。测试同时提高了码率并调整了编码预设，比较的是 PrivateDesk 自身的两种设置。数据只覆盖编码和解码，手机缩放、面板显示及网络波动还会影响观感。
 
-## 每秒 120 帧，画面真的跟上了吗？
+## 用质量监测查看实际帧率
 
 打开**显示质量监测**，在显示项中选中网络接收、解码输入、硬解输出和解码器。保持窗口持续移动，再观察同一时间段的数字。静止桌面会减少发帧。
 

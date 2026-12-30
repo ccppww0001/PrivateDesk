@@ -136,5 +136,5 @@ jobs:
           # 测试使用与客户端同一份签名包，只在一次性构建机上创建设备。
           $deps = 'target/release/deps'
           Copy-Item 'flutter/build/windows/x64/runner/Release/usbmmidd_v2' $deps -Recurse
-          cargo test --locked --release --lib --features flutter,hwcodec,vram -- wireless_ virtual_screen_defaults mode_one_covers extend_then_restore --include-ignored --test-threads=1 --nocapture
+          cargo test --locked --release --lib --features flutter,hwcodec,vram -- wireless_ virtual_screen_ mode_one_covers extend_then_restore --include-ignored --test-threads=1 --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

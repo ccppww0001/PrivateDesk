@@ -5483,6 +5483,10 @@ impl Connection<'_> {
                         );
                         if err_msg.is_empty() {
                             privacy_mode::close_other_remote_connections_for_privacy(self.inner.id);
+                            #[cfg(windows)]
+                            if privacy_mode::is_current_privacy_mode_impl(privacy_mode::PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY) {
+                                self.resync_privacy_display().await;
+                            }
                             crate::common::make_privacy_mode_msg(
                                 back_notification::PrivacyModeState::PrvOnSucceeded,
                                 impl_key,
@@ -5530,6 +5534,36 @@ impl Connection<'_> {
         self.send(msg_out).await;
     }
 
+    // 切换拓扑期间常规广播会被暂时抑制；同一索引也可能已指向另一块屏幕。
+    #[cfg(windows)]
+    async fn resync_privacy_display(&mut self) {
+        let (displays, primary) = match display_service::update_get_sync_displays_on_login().await {
+            Ok(snapshot) => snapshot,
+            Err(err) => {
+                log::warn!("Privacy display refresh failed: {}", err);
+                self.refresh_video_display(None);
+                return;
+            }
+        };
+        if primary >= displays.len() {
+            self.refresh_video_display(None);
+            return;
+        }
+        let mut update = Message::new();
+        update.set_peer_info(PeerInfo {
+            displays,
+            platform_additions: serde_json::Value::Object(virtual_display_manager::get_platform_additions()).to_string(),
+            ..Default::default()
+        });
+        self.send(update).await;
+        self.capture_displays(&[], &[], &[primary]).await;
+        self.display_idx = primary;
+        if let Some(msg) = video_service::make_display_changed_msg(primary, None, self.video_source()) {
+            self.send(msg).await;
+        }
+        self.refresh_video_display(Some(primary));
+    }
+
     async fn turn_off_privacy(&mut self, impl_key: String) {
         #[cfg(windows)]
         if self.privacy_preparation.take().is_some() && !privacy_mode::is_in_privacy_mode() {
@@ -5542,6 +5576,9 @@ impl Connection<'_> {
             .await;
             return;
         }
+        #[cfg(windows)]
+        let restore = privacy_mode::is_current_privacy_mode_impl(privacy_mode::PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY)
+            && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id);
         let msg_out = if !privacy_mode::is_privacy_mode_supported() {
             crate::common::make_privacy_mode_msg_with_details(
                 back_notification::PrivacyModeState::PrvNotSupported,
@@ -5552,6 +5589,10 @@ impl Connection<'_> {
         } else {
             Self::turn_off_privacy_to_msg(self.inner.id, impl_key)
         };
+        #[cfg(windows)]
+        if restore && !privacy_mode::is_in_privacy_mode() {
+            self.resync_privacy_display().await;
+        }
         self.send(msg_out).await;
     }
 

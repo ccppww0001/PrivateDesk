@@ -2031,30 +2031,14 @@ void showOptions(
       ));
     }
     if (_features.wirelessDisplay) {
-      popupDialogMenus.add(ListTile(
-        contentPadding: EdgeInsets.zero,
-        visualDensity: VisualDensity.compact,
-        title: Text(androidSessionChinese ? '无线副屏' : 'Wireless display'),
-        onTap: () {
-          close();
-          gFFI.dialogManager.show((setState, closeDialog, dialogContext) =>
-              CustomAlertDialog(
-                title: Text(androidSessionChinese ? '无线副屏' : 'Wireless display'),
-                content: WirelessDisplayDialog(
-                  ffi: gFFI,
-                  onDismiss: closeDialog,
-                  onSelectDisplay: (index) async {
-                    if (index < 0 || index >= gFFI.ffiModel.pi.displays.length) return;
-                    if (androidVideo.enabled) {
-                      await androidVideo.restartVideo(display: index);
-                    } else {
-                      openMonitorInTheSameTab(index, gFFI, gFFI.ffiModel.pi);
-                    }
-                  },
-                ),
-              ));
-        },
-      ));
+      popupDialogMenus.add(wirelessDisplayEntry(gFFI, close, (index) async {
+        if (index < 0 || index >= gFFI.ffiModel.pi.displays.length) return;
+        if (androidVideo.enabled) {
+          await androidVideo.restartVideo(display: index);
+        } else {
+          openMonitorInTheSameTab(index, gFFI, gFFI.ffiModel.pi);
+        }
+      }));
     }
     if (popupDialogMenus.isNotEmpty) {
       popupDialogMenus.add(const Divider(color: MyTheme.border));

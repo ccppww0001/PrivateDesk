@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common.dart' show CustomAlertDialog;
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_quality_monitor.dart';
@@ -52,6 +53,24 @@ List<int> wirelessDisplayScales(Object? value) {
     ..sort();
 }
 
+Widget wirelessDisplayEntry(
+    FFI ffi, VoidCallback closeMenu, Future<void> Function(int) select) {
+  final title = androidSessionChinese ? '无线副屏' : 'Wireless display';
+  return ListTile(
+    contentPadding: EdgeInsets.zero,
+    visualDensity: VisualDensity.compact,
+    title: Text(title),
+    onTap: () {
+      closeMenu();
+      ffi.dialogManager.show((_, close, context) => CustomAlertDialog(
+            title: Text(title),
+            content: WirelessDisplayDialog(
+                ffi: ffi, onDismiss: close, onSelectDisplay: select),
+          ));
+    },
+  );
+}
+
 class WirelessDisplayDialog extends StatefulWidget {
   const WirelessDisplayDialog({
     super.key,
@@ -71,7 +90,18 @@ class WirelessDisplayDialog extends StatefulWidget {
 class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
   static const _timeout = Duration(seconds: 35);
   Timer? _requestTimeout;
-  bool _busy = false;
+  String? _pending;
+  bool get _busy => _pending != null;
+  String? _expanded;
+
+  WirelessDisplayMode get _local {
+    final view = View.of(context);
+    final size = view.display.size;
+    final hz = view.display.refreshRate;
+    return WirelessDisplayMode(size.width.round(), size.height.round(),
+        hz.isFinite && hz > 0 ? hz.round() : 0);
+  }
+
   bool _timedOut = false;
   String? _requestError;
   Object? _lastScreen;
@@ -108,8 +138,10 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     // 每份回执都独立解析，忽略其他通知，同时允许相同的刷新结果。
     if (identical(screen, _lastScreen)) return;
     _lastScreen = screen;
+    if (_busy && screen['action'] != _pending) return;
     final index = screen['index'];
-    if (screen['action'] == 'open' &&
+    if (_pending == 'open' &&
+        screen['action'] == 'open' &&
         screen['active'] == true &&
         screen['error'] == null &&
         index is int &&
@@ -119,7 +151,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     _modeValue = "${screen['width']}x${screen['height']}@${screen['hz']}";
     if (!mounted) return;
     setState(() {
-      _busy = false;
+      _pending = null;
       _timedOut = false;
       _requestTimeout?.cancel();
       _requestError = screen['error']?.toString();
@@ -142,6 +174,11 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     if (_busy) return;
     if ((action == 'open' || action == 'configure') && !_canCreate) return;
     final payload = <String, dynamic>{'action': action};
+    if (action == 'open' && _screen['fit'] == true) {
+      final local = _local;
+      payload.addAll(
+          {'width': local.width, 'height': local.height, 'hz': local.hz});
+    }
     if (action == 'configure' && mode != null && dpi != null) {
       payload.addAll({
         'width': mode.width,
@@ -151,7 +188,8 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
       });
     }
     setState(() {
-      _busy = true;
+      _pending = action;
+      _expanded = null;
       _timedOut = false;
       _requestError = null;
     });
@@ -159,7 +197,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     _requestTimeout = Timer(_timeout, () {
       if (!mounted || !_busy) return;
       setState(() {
-        _busy = false;
+        _pending = null;
         _timedOut = true;
       });
     });
@@ -176,15 +214,47 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
       _requestTimeout?.cancel();
       if (mounted) {
         setState(() {
-          _busy = false;
+          _pending = null;
           _requestError = e.toString();
         });
       }
     }
   }
 
+  // 会话弹窗由 OverlayEntry 承载，导航器的下拉路由会落在遮罩后面。
+  // 将参数列表直接展开到当前弹窗，沿用同一滚动区域和命中测试。
+  Widget _choice(String label, String value, Map<String, String> items,
+      bool enabled, ValueChanged<String> select) {
+    final open = _expanded == label;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(label),
+          subtitle: Text(items[value] ?? value),
+          trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
+          onTap: enabled
+              ? () => setState(() => _expanded = open ? null : label)
+              : null),
+      if (open)
+        for (final item in items.entries)
+          RadioListTile<String>(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(item.value),
+              value: item.key,
+              groupValue: value,
+              onChanged: enabled
+                  ? (next) => setState(() {
+                        if (next != null) select(next);
+                        _expanded = null;
+                      })
+                  : null),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final local = _local;
     final screen = _screen;
     final modes = WirelessDisplayMode.parse(screen['modes']);
     final scales = wirelessDisplayScales(screen['scales']);
@@ -200,53 +270,47 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     final index = screen['index'] is int ? screen['index'] as int : -1;
     return SizedBox(
         width: 380,
-        child: SingleChildScrollView(
-            child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               if (_busy) const LinearProgressIndicator(),
-              if (!active)
-                Text(_chinese
-                    ? '在 Windows 桌面旁新增一块屏幕，将窗口拖到副屏即可在本机查看。'
-                    : 'Extend the Windows desktop and drag windows onto this device.'),
+              Text(
+                  "${_chinese ? '本机屏幕' : 'Local display'}  ${local.width} × ${local.height}${local.hz > 0 ? ' · ${local.hz} Hz' : ''}"),
+              if (!active && !_busy)
+                Text(screen['fit'] == true
+                    ? (_chinese
+                        ? '优先匹配本机屏幕，驱动不支持时选用最接近的可用模式。'
+                        : 'Use the closest mode the driver supports.')
+                    : (_chinese
+                        ? '旧版被控端按默认分辨率创建，请更新两端以自动匹配。'
+                        : 'Update the host for automatic matching.')),
               if (active && index >= 0)
-                Text(_chinese
-                    ? '已连接显示器 ${index + 1}'
-                    : 'Connected to display ${index + 1}'),
-              if (modes.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  value: selectedMode?.value,
-                  decoration: InputDecoration(
-                      labelText:
-                          _chinese ? '分辨率与刷新率' : 'Resolution and refresh rate'),
-                  items: modes
-                      .map((mode) => DropdownMenuItem(
-                            value: mode.value,
-                            child: Text(
-                                '${mode.width} × ${mode.height} · ${mode.hz} Hz'),
-                          ))
-                      .toList(),
-                  onChanged: appEnabled
-                      ? (value) => setState(() => _modeValue = value ?? '')
-                      : null,
-                ),
-              if (scales.isNotEmpty)
-                DropdownButtonFormField<int>(
-                  value: selectedDpi,
-                  decoration: InputDecoration(
-                      labelText: _chinese ? 'Windows 缩放' : 'Windows scaling'),
-                  items: scales
-                      .map((scale) => DropdownMenuItem(
-                            value: scale,
-                            child: Text('$scale%'),
-                          ))
-                      .toList(),
-                  onChanged: appEnabled
-                      ? (value) => setState(() => _dpi = value)
-                      : null,
-                ),
+                Text(
+                    "${_chinese ? '副屏' : 'Display'} ${index + 1}  ${screen['width']} × ${screen['height']} · ${screen['hz']} Hz"),
+              if (active && selectedMode != null) ...[
+                _choice(
+                    _chinese ? '分辨率与刷新率' : 'Resolution and refresh rate',
+                    selectedMode.value,
+                    {
+                      for (final mode in modes)
+                        mode.value:
+                            '${mode.width} × ${mode.height} · ${mode.hz} Hz'
+                    },
+                    appEnabled,
+                    (value) => _modeValue = value),
+                if (local.hz > 0 && modes.every((m) => m.hz < local.hz))
+                  Text(_chinese
+                      ? '虚拟显示驱动最高提供 ${modes.map((m) => m.hz).reduce((a, b) => a > b ? a : b)} Hz。'
+                      : 'The virtual driver limits the refresh rate.'),
+              ],
+              if (selectedDpi != null)
+                _choice(
+                    _chinese ? 'Windows 缩放' : 'Windows scaling',
+                    '$selectedDpi',
+                    {for (final scale in scales) '$scale': '$scale%'},
+                    appEnabled,
+                    (value) => _dpi = int.parse(value)),
               if (_requestError != null || screen['error'] != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -296,11 +360,14 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
                         child: Text(_chinese ? '切到副屏' : 'Show display')),
                   if (screen['primary'] != null)
                     TextButton(
-                      onPressed: () {
-                        final primary = int.tryParse('${screen['primary']}');
-                        if (primary != null)
-                          unawaited(widget.onSelectDisplay(primary));
-                      },
+                      onPressed: _busy
+                          ? null
+                          : () {
+                              final primary =
+                                  int.tryParse('${screen['primary']}');
+                              if (primary != null)
+                                unawaited(widget.onSelectDisplay(primary));
+                            },
                       child: Text(_chinese ? '切回主屏' : 'Switch to primary'),
                     ),
                   TextButton(
@@ -309,10 +376,10 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
                   ),
                 ],
                 TextButton(
-                  onPressed: widget.onDismiss,
+                  onPressed: _busy ? null : widget.onDismiss,
                   child: Text(_chinese ? '关闭' : 'Done'),
                 ),
               ]),
-            ])));
+            ]));
   }
 }

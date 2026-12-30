@@ -756,6 +756,39 @@ mod tests {
     use hbb_common::tokio::sync::mpsc::{error::TryRecvError, unbounded_channel};
 
     #[test]
+    #[ignore = "Temporarily changes the desktop on an isolated Windows build runner"]
+    fn virtual_screen_captures_after_physical_outputs_are_disabled() -> ResultType<()> {
+        use scrap::TraitCapturer;
+        if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+            bail!("Needs an isolated Windows runner");
+        }
+        let mut mode = PrivacyModeImpl::new(PRIVACY_MODE_IMPL);
+        let before = scrap::Display::all()?.len();
+        let added = virtual_display_manager::amyuni_idd::prepare_privacy_monitor(|| false)?;
+        mode.add_prepared_virtual_display(added.ok_or_else(|| hbb_common::anyhow::anyhow!("Expected a new monitor"))?)?;
+        assert!(mode.turn_on_privacy(55)?);
+        check_current_displays()?;
+        {
+            let displays = scrap::Display::all()?;
+            let display = displays.into_iter().find(|d| d.is_primary()
+                && virtual_display_manager::amyuni_idd::is_my_display(&d.name()))
+                .ok_or_else(|| hbb_common::anyhow::anyhow!("Missing virtual primary"))?;
+            let mut capture = scrap::Capturer::new(display)?;
+            let mut received = false;
+            for _ in 0..30 {
+                if capture.frame(Duration::from_millis(100)).is_ok() {
+                    received = true;
+                    break;
+                }
+            }
+            assert!(received, "No frame received from privacy desktop");
+        }
+        mode.turn_off_privacy(55, None)?;
+        assert_eq!(scrap::Display::all()?.len(), before);
+        Ok(())
+    }
+
+    #[test]
     fn virtual_screen_defaults_to_full_hd_and_can_match_the_physical_display() {
         let original = (2560, 1440);
         assert_eq!(privacy_resolution("", original), (1920, 1080));

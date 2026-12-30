@@ -10,7 +10,14 @@ use serde_json::{json, Value};
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
-    Open,
+    Open {
+        #[serde(default)]
+        width: u32,
+        #[serde(default)]
+        height: u32,
+        #[serde(default)]
+        hz: u32,
+    },
     Configure {
         width: u32,
         height: u32,
@@ -34,7 +41,9 @@ fn execute(lease: &mut Option<Lease>, command: Request, allowed: bool) -> Result
         bail!("Wireless display requires an encrypted session with keyboard and mouse control.");
     }
     match command {
-        Request::Open if lease.is_none() => *lease = Some(Lease::open()?),
+        Request::Open { width, height, hz } if lease.is_none() => {
+            *lease = Some(Lease::open((width, height, hz))?);
+        }
         Request::Configure {
             width,
             height,
@@ -80,6 +89,7 @@ fn snapshot(
     state["index"] = json!(index.map(|i| i as i32).unwrap_or(-1));
     state["primary"] = json!(primary);
     state["action"] = json!(action);
+    state["fit"] = json!(true);
     if let Some(reason) = error {
         state["error"] = Value::String(reason);
     }
@@ -101,7 +111,7 @@ impl Connection<'_> {
             return;
         };
         let action = match &command {
-            Request::Open => "open",
+            Request::Open { .. } => "open",
             Request::Close => "close",
             Request::Status => "status",
             Request::Configure { .. } => "configure",
@@ -152,7 +162,16 @@ mod tests {
     #[test]
     fn wireless_requires_control_and_cannot_configure_an_unowned_screen() {
         let mut lease = None;
-        assert!(execute(&mut lease, Request::Open, false).is_err());
+        assert!(execute(
+            &mut lease,
+            Request::Open {
+                width: 0,
+                height: 0,
+                hz: 0
+            },
+            false
+        )
+        .is_err());
         assert!(execute(
             &mut lease,
             Request::Configure {

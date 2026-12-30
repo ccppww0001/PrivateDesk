@@ -19,8 +19,30 @@ pub(crate) struct Lease {
     restore_scale: Option<u32>,
 }
 
+// 只在驱动枚举的真实组合中匹配，优先宽高比、像素尺寸，最后选择最接近的刷新率。
+fn select_mode((w, h, hz): (u32, u32, u32), modes: &Value) -> (u32, u32, u32) {
+    if w == 0 || h == 0 {
+        return (1920, 1080, 0);
+    }
+    let available: Vec<(u32, u32, u32)> = serde_json::from_value(modes.clone()).unwrap_or_default();
+    available
+        .into_iter()
+        .filter(|&(x, y, _)| x > 0 && y > 0)
+        .min_by_key(|&(x, y, r)| {
+            let ratio =
+                ((x as f64 * h as f64 / (y as f64 * w as f64)).ln().abs() * 1000.).round() as u64;
+            (
+                ratio,
+                u64::from(x.abs_diff(w)) + u64::from(y.abs_diff(h)),
+                r.abs_diff(hz),
+                r > hz,
+            )
+        })
+        .unwrap_or((1920, 1080, 0))
+}
+
 impl Lease {
-    pub(crate) fn open() -> ResultType<Self> {
+    pub(crate) fn open(target: (u32, u32, u32)) -> ResultType<Self> {
         if ACTIVE
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
@@ -45,8 +67,9 @@ impl Lease {
         lease.name = device.trim_end_matches('\0').to_owned();
         modes::verify_extended(&lease.name)?;
         let current = modes::describe(&lease.name)?;
-        if current["width"] != 1920 || current["height"] != 1080 {
-            modes::apply(&lease.name, 1920, 1080, 0)?;
+        let (w, h, hz) = select_mode(target, &current["modes"]);
+        if current["width"] != w || current["height"] != h || (hz != 0 && current["hz"] != hz) {
+            modes::apply(&lease.name, w, h, hz)?;
         }
         modes::verify_extended(&lease.name)?;
         Ok(lease)
@@ -118,6 +141,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wireless_screen_matches_aspect_size_and_real_refresh() {
+        let list = json!([
+            [1920, 1080, 60],
+            [1920, 1200, 60],
+            [2560, 1600, 120],
+            [2560, 1600, 60]
+        ]);
+        assert_eq!(select_mode((2560, 1600, 120), &list), (2560, 1600, 120));
+        assert_eq!(select_mode((2000, 1250, 90), &list), (1920, 1200, 60));
+        assert_eq!(select_mode((0, 0, 0), &list), (1920, 1080, 0));
+    }
+
+    #[test]
     #[ignore = "Installs the signed Amyuni driver on a disposable Windows runner"]
     fn extend_then_restore() -> ResultType<()> {
         if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
@@ -126,8 +162,8 @@ mod tests {
         let before = windows::get_device_names(None);
         assert!(!before.is_empty());
         assert_eq!(amyuni_idd::get_monitor_count(), 0);
-        let mut lease = Lease::open()?;
-        assert!(Lease::open().is_err());
+        let mut lease = Lease::open((0, 0, 0))?;
+        assert!(Lease::open((0, 0, 0)).is_err());
         let during = windows::get_device_names(None);
         assert_eq!(during.len(), before.len() + 1);
         assert!(before.iter().all(|name| during.contains(name)));

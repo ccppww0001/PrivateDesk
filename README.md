@@ -6,7 +6,7 @@ PrivateDesk 基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/c8
 
 **在项目使用者的实际对比中，PrivateDesk 比原版 RustDesk 更跟手，连续滚动时帧率更高、画面更流畅。** 最容易感受到差别的场景是快速翻动长文档、连续拖动窗口，以及把光标微调到一条很窄的窗口边框上。
 
-[下载 0.93](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.93)　·　[手势速查](#手势速查)　·　[画质设置](#画质设置)　·　[构建与验证](docs/PrivateDesk-build.md)　·　[反馈问题](https://github.com/ccppww0001/PrivateDesk/issues)
+[下载 0.95](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.95)　·　[手势速查](#手势速查)　·　[画质设置](#画质设置)　·　[构建与验证](docs/PrivateDesk-build.md)　·　[反馈问题](https://github.com/ccppww0001/PrivateDesk/issues)
 
 ## 先试一次右键拖动
 
@@ -38,7 +38,7 @@ PrivateDesk 基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/c8
 
 对照基线为 RustDesk 1.5.5 的安卓控制端和 Windows 被控端。这里只列会改变日常操作或直接影响画质判断的差异。
 
-| 关键体验 | RustDesk 1.5.5 | PrivateDesk 0.93 |
+| 关键体验 | RustDesk 1.5.5 | PrivateDesk 0.95 |
 | --- | --- | --- |
 | 滚动长文档 | 三指纵滑发送滚轮，双指移动平移画布 | **双指纵滑发送滚轮**，两种操作模式通用，减少与三指截图的冲突 |
 | 触屏模式的长按 | 触发一次右键点击 | 按住右键直到抬手，支持 **Windows 右键拖放** |
@@ -59,15 +59,15 @@ PrivateDesk 基于 [RustDesk 1.5.5](https://github.com/rustdesk/rustdesk/tree/c8
 
 ## 下载与安装
 
-使用 0.93 的完整视频功能，请同时更新两端。只想体验新手势，可以先更新安卓端。
+使用 0.95 的完整视频和副屏功能，请同时更新两端。只想体验新手势，可以先更新安卓端。
 
 | 设备 | 在[发布页](https://github.com/ccppww0001/PrivateDesk/releases/latest)选择 | 安装说明 |
 | --- | --- | --- |
-| 安卓手机或平板 | Android arm64 安装包 | 可与官方 RustDesk 并存。0.93 沿用 0.92 签名，可覆盖安装同签名版本 |
+| 安卓手机或平板 | Android arm64 安装包 | 可与官方 RustDesk 并存。0.95 沿用 0.94 签名，可覆盖安装同签名版本 |
 | 长期远控的 Windows 电脑 | Windows x64 安装版，文件名以 `install.exe` 结尾 | 建议在电脑本地运行。更新服务可能中断远程连接 |
 | 临时试用的 Windows 电脑 | Windows x64 便携压缩包 | 完整解压后运行 `rustdesk.exe`。已有后台服务时，旧服务仍可能接管连接 |
 
-PrivateDesk 使用独立的发布编号，0.93 应用内仍显示上游 RustDesk 1.5.5。Windows 安装程序未进行商业代码签名。可用 PowerShell 的 `Get-FileHash` 对照同一发布页的 `SHA256SUMS.txt`。开发工作流生成的安卓测试包使用测试签名。
+PrivateDesk 使用独立的发布编号，0.95 应用内仍显示上游 RustDesk 1.5.5。Windows 安装程序未进行商业代码签名。可用 PowerShell 的 `Get-FileHash` 对照同一发布页的 `SHA256SUMS.txt`。开发工作流生成的安卓测试包使用测试签名。
 
 ## 远程屏幕隐私模式与虚拟屏幕
 
@@ -148,6 +148,7 @@ Windows 将桌面切换到虚拟显示器并停止向物理屏幕输出画面，
 
 - **0.95** 修复无线副屏参数列表被遮挡的问题，创建时按控制端实际屏幕匹配驱动可用模式。虚拟屏幕隐私模式切换前后重新同步显示器和视频订阅。包含移动端跨平台手势、刷新率协商和安卓音频恢复更新。
 
+- **[0.94](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.94)** 增加无线扩展显示器、隐私壁纸和虚拟显示驱动。
 - **[0.93](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.93)** 增加十位标准动态范围、HDR10 亮度校准、文字优先和解码色彩监测。
 - **[0.92](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.92)** 安卓画质菜单与质量监测跟随应用语言，HDR10 改用复选框，修复展开和收起监测显示项时弹窗宽度跳变的问题。
 - **[0.91](https://github.com/ccppww0001/PrivateDesk/releases/tag/v0.91)** 优化原生 HDR10 十位桌面采集，减少切屏时误回退到 H.264 的情况。新增切屏后重新协商 HDR10、按安卓设备保存高动态范围偏好，以及双语和横竖排列的质量监测。

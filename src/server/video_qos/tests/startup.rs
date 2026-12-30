@@ -22,7 +22,7 @@ fn reply(qos: &mut VideoQoS, delay: u32) {
 fn clean_startup_reaches_the_cap_without_waiting_for_slow_growth() {
     println!("| cap | base RTT ms | ABR | replies to cap | FPS after each reply |");
     println!("|---|---|---|---|---|");
-    for (cap, budget) in [(3, 1), (15, 1), (30, 2), (60, 4), (120, 6)] {
+    for (cap, budget) in [(3, 1), (15, 1), (30, 2), (60, 4), (120, 6), (165, 10), (360, 14)] {
         for base in [10, 150, 300, 600] {
             for abr in [false, true] {
                 let mut qos = session(cap, abr);
@@ -43,6 +43,20 @@ fn clean_startup_reaches_the_cap_without_waiting_for_slow_growth() {
             }
         }
     }
+}
+
+#[test]
+fn switching_displays_lowers_the_active_stream_immediately() {
+    let mut qos = session(120, false);
+    qos.user_custom_fps(1, 240);
+    for _ in 0..10 {
+        reply(&mut qos, 10);
+    }
+    assert_eq!(qos.fps(), 240);
+    qos.user_custom_fps(1, 144);
+    assert_eq!(qos.fps(), 144);
+    qos.user_custom_fps(1, 120);
+    assert_eq!(qos.fps(), 120);
 }
 
 #[test]

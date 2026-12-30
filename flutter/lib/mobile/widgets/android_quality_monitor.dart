@@ -52,6 +52,9 @@ final _preferences = Listenable.merge([_selected, _vertical]);
 
 const _defaults = {'received', 'input', 'output', 'texture', 'delay', 'decode'};
 
+Iterable<String> androidQualityVisibleFields(bool showTenBit) =>
+    androidQualityFields.keys.where((key) => showTenBit || key != 'hdr');
+
 Set<String> androidQualityParseFields(String value) {
   final saved = value.split(',').where(androidQualityFields.containsKey).toSet();
   return saved.isEmpty ? {..._defaults} : saved;
@@ -65,7 +68,7 @@ String _value(Object? value) => value == null ? '-' : '$value';
 /// 仅硬件解码有效时显示其专属统计，软件回退时保留原有帧率和延迟。
 List<String> androidQualityLines(
     QualityMonitorData data, Map<String, dynamic> video, Set<String> fields,
-    {bool english = false}) {
+    {bool english = false, bool showTenBit = true}) {
   final hardware = (video['textureId'] as int? ?? -1) >= 0;
   final hdr = hardware && video['hdrSurface'] == true;
   final hdrStatus = video['sdr10Selected'] == true
@@ -116,7 +119,7 @@ List<String> androidQualityLines(
       'first': video['reused'] == true ? '首帧已复用' : '首帧已重取',
     });
   }
-  if (fields.contains('hdr') && english) {
+  if (showTenBit && fields.contains('hdr') && english) {
     String support(String key) => video[key] == true ? 'yes' : '?';
     final capability = 'HDR10 display ${support("displayHdr10")} · decoder ${support("decoderHdr10")}';
     final format = (video['hdrOutputFormat'] as String? ?? '')
@@ -128,7 +131,7 @@ List<String> androidQualityLines(
             '\nMetadata ${support("hdrMetadata")} · ${video["hdrRendered"] == true ? "Rendered" : "Awaiting render"}'
         : '$capability\n${video["hdrPending"] == true ? "Preparing SurfaceView" : hdrStatus}'
             '${video["reason"] == null ? "" : " · Hardware fallback"}';
-  } else if (fields.contains('hdr')) {
+  } else if (showTenBit && fields.contains('hdr')) {
     final capability = '屏幕${video['displayHdr10'] == true ? '支持' : '未确认'} HDR10，'
         '解码器${video['decoderHdr10'] == true ? '支持' : '未确认'} HDR10';
     values['hdr'] = hdr
@@ -138,12 +141,12 @@ List<String> androidQualityLines(
         : '$capability\n${video['hdrPending'] == true ? '正在准备原生显示表面' : hdrStatus}'
             '${video['reason'] == null ? '' : ' · ${video['reason']}'}';
   }
-  if (hdr && fields.contains('hdr') && video['surfaceSize'] != null) {
+  if (showTenBit && hdr && fields.contains('hdr') && video['surfaceSize'] != null) {
     final ratio = video['displayRatio'];
     final label = ratio is num ? ' · HDR/SDR ${ratio.toStringAsFixed(2)}×' : '';
     values['hdr'] = "${values['hdr']}\n${video['surfaceSize']}$label";
   }
-  if (hardware && !hdr && fields.contains('hdr') && video['reason'] == null &&
+  if (showTenBit && hardware && !hdr && fields.contains('hdr') && video['reason'] == null &&
       video['hdrPending'] != true) {
     final color = video['outputColor'] as String? ?? '';
     if (color.isNotEmpty) {
@@ -188,8 +191,10 @@ class AndroidQualityMonitor extends StatelessWidget {
     super.key,
     required this.model,
     required this.video,
+    required this.showTenBit,
   });
 
+  final bool showTenBit;
   final QualityMonitorModel model;
   final ValueListenable<Map<String, dynamic>> video;
 
@@ -208,7 +213,7 @@ class AndroidQualityMonitor extends StatelessWidget {
                   builder: (context, _) => AndroidQualityMonitorContent(
                     vertical: _vertical.value,
                     lines: androidQualityLines(model.data, info, _selected.value,
-                        english: english),
+                        english: english, showTenBit: showTenBit),
                   ),
                 ),
               ),
@@ -263,7 +268,9 @@ class AndroidQualitySection extends StatelessWidget {
 }
 
 class AndroidQualityMonitorSettings extends StatelessWidget {
-  const AndroidQualityMonitorSettings({super.key});
+  const AndroidQualityMonitorSettings({super.key, required this.showTenBit});
+
+  final bool showTenBit;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -271,6 +278,8 @@ class AndroidQualityMonitorSettings extends StatelessWidget {
     builder: (context, _) {
       final en = !androidSessionChinese;
       final selected = _selected.value;
+      final visibleFields = androidQualityVisibleFields(showTenBit).toSet();
+      final visibleSelected = selected.intersection(visibleFields);
       return AndroidQualitySection(
         title: en ? 'Quality monitor' : '质量监测显示项',
         children: [
@@ -287,11 +296,12 @@ class AndroidQualityMonitorSettings extends StatelessWidget {
           ]),
           Wrap(
             spacing: 6,
-            children: (en ? _englishFields : androidQualityFields).entries.map((entry) {
+            children: (en ? _englishFields : androidQualityFields).entries
+                .where((entry) => visibleFields.contains(entry.key)).map((entry) {
                 return FilterChip(
                   label: Text(entry.value),
                   selected: selected.contains(entry.key),
-                  onSelected: selected.length == 1 && selected.contains(entry.key)
+                  onSelected: visibleSelected.length == 1 && visibleSelected.contains(entry.key)
                       ? null : (enabled) {
                     final next = {...selected};
                     if (enabled) {

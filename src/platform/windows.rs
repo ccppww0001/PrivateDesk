@@ -3129,6 +3129,40 @@ fn str_to_device_name(name: &str) -> [u16; 32] {
     result
 }
 
+pub fn viewer_max_hz() -> u32 {
+    unsafe {
+        let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+        let mut info: MONITORINFOEXW = mem::zeroed();
+        info.cbSize = mem::size_of::<MONITORINFOEXW>() as _;
+        if GetMonitorInfoW(monitor, &mut info as *mut _ as *mut MONITORINFO) == 0 {
+            return 0;
+        }
+        max_refresh_hz(&String::from_utf16_lossy(&info.szDevice))
+    }
+}
+
+pub fn max_refresh_hz(name: &str) -> u32 {
+    let device = str_to_device_name(name);
+    unsafe {
+        let mut mode: DEVMODEW = mem::zeroed();
+        mode.dmSize = mem::size_of::<DEVMODEW>() as _;
+        if EnumDisplaySettingsW(device.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) == 0 {
+            return 0;
+        }
+        // 只协商当前分辨率下的模式，避免采用降分辨率才能达到的刷新率。
+        let size = (mode.dmPelsWidth, mode.dmPelsHeight);
+        let mut highest = mode.dmDisplayFrequency;
+        let mut index = 0;
+        while EnumDisplaySettingsW(device.as_ptr(), index, &mut mode) != 0 {
+            if (mode.dmPelsWidth, mode.dmPelsHeight) == size {
+                highest = highest.max(mode.dmDisplayFrequency);
+            }
+            index += 1;
+        }
+        highest
+    }
+}
+
 pub fn resolutions(name: &str) -> Vec<Resolution> {
     unsafe {
         let mut dm: DEVMODEW = std::mem::zeroed();

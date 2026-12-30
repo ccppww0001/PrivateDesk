@@ -3412,11 +3412,12 @@ impl LoginConfigHandler {
             msg.custom_image_quality = quality << 8;
             #[cfg(feature = "flutter")]
             if let Some(custom_fps) = self.options.get("custom-fps") {
-                let mut custom_fps = custom_fps.parse().unwrap_or(30);
+                let mut custom_fps = custom_fps.parse::<i32>().unwrap_or(30);
                 if !allow_more && custom_fps > 30 {
                     custom_fps = 30;
                 }
-                msg.custom_fps = custom_fps;
+                // 登录响应才会携带屏幕能力，先发送旧端可接受的帧率。
+                msg.custom_fps = custom_fps.min(crate::refresh_rate::LEGACY as i32);
                 *self.custom_fps.lock().unwrap() = Some(custom_fps as _);
             }
         }
@@ -3610,7 +3611,7 @@ impl LoginConfigHandler {
     pub fn set_custom_fps(&mut self, fps: i32, save_config: bool) -> Message {
         let mut misc = Misc::new();
         misc.set_option(OptionMessage {
-            custom_fps: fps,
+            custom_fps: self.negotiated_fps(fps),
             ..Default::default()
         });
         let mut msg_out = Message::new();
@@ -3626,7 +3627,39 @@ impl LoginConfigHandler {
         msg_out
     }
 
+    fn display_fps_limit(&self) -> u32 {
+        let source = self
+            .peer_info
+            .as_ref()
+            .and_then(|pi| pi.displays.get(pi.current_display as usize))
+            .map_or(0, |d| d.private_desk_max_hz);
+        if source <= crate::refresh_rate::LEGACY {
+            return crate::refresh_rate::LEGACY;
+        }
+        #[cfg(windows)]
+        let viewer = crate::platform::viewer_max_hz();
+        #[cfg(target_os = "android")]
+        let viewer = scrap::android::ffi::viewer_max_hz().unwrap_or_else(|err| {
+            log::trace!("Failed to query display modes: {err}");
+            0
+        });
+        #[cfg(not(any(windows, target_os = "android")))]
+        let viewer = 0;
+        crate::refresh_rate::limit(viewer, source)
+    }
+
+    fn negotiated_fps(&self, fps: i32) -> i32 {
+        if fps > crate::refresh_rate::LEGACY as i32 {
+            fps.min(self.display_fps_limit() as i32)
+        } else {
+            fps
+        }
+    }
+
     pub fn get_option(&self, k: &str) -> String {
+        if k == "private-desk-fps-limit" {
+            return self.display_fps_limit().to_string();
+        }
         if let Some(v) = self.config.options.get(k) {
             v.clone()
         } else {
@@ -3947,7 +3980,9 @@ impl LoginConfigHandler {
 
     #[cfg(target_os = "android")]
     fn hdr10_ready(&self) -> bool {
-        !self.record_state && scrap::android::ffi::hdr10_ready(&self.id)
+        !self.record_state
+            && self.peer_info.as_ref().is_some_and(|pi| pi.platform == "Windows")
+            && scrap::android::ffi::hdr10_ready(&self.id)
     }
 
     pub fn restart_remote_device(&self) -> Message {

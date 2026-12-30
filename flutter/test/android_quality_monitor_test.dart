@@ -5,6 +5,22 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('关闭十位显示时隐藏专属字段并保留已保存选择', () {
+    final saved = androidQualityParseFields('hdr,delay');
+    expect(androidQualityVisibleFields(false), isNot(contains('hdr')));
+    expect(androidQualityVisibleFields(true), contains('hdr'));
+    final data = QualityMonitorData()..delay = '18';
+    final video = <String, dynamic>{
+      'textureId': 1, 'hdrSurface': true, 'surfaceSize': '1080p',
+      'displayRatio': 2.0,
+    };
+    expect(androidQualityLines(data, video, saved, showTenBit: false),
+        ['延迟 18 毫秒']);
+    expect(androidQualityLines(data, video, saved, showTenBit: true).last,
+        contains('HDR/SDR 2.00×'));
+    expect(saved, contains('hdr'));
+  });
+
   test('会话语言优先采用应用设置，默认跟随系统', () {
     expect(androidUsesChinese('en', 'zh_CN'), isFalse);
     expect(androidUsesChinese('zh-cn', 'en_US'), isTrue);

@@ -316,6 +316,22 @@ pub extern "system" fn Java_ffi_FFI_setPrivateDeskDecoder(
     };
 }
 
+pub fn viewer_max_hz() -> JniResult<u32> {
+    let Some(decoder) = PRIVATE_DESK_DECODER.read().unwrap().clone() else {
+        return Ok(0);
+    };
+    let jvm = JVM.read().unwrap();
+    let Some(jvm) = jvm.as_ref() else {
+        return Ok(0);
+    };
+    let mut env = jvm.attach_current_thread_as_daemon()?;
+    let result = env.call_method(decoder.as_obj(), "maxRefreshHz", "()I", &[]);
+    if result.is_err() && env.exception_check()? {
+        env.exception_clear()?;
+    }
+    Ok(result?.i()?.max(0) as u32)
+}
+
 pub fn submit_android_video(
     peer: &str,
     display: usize,

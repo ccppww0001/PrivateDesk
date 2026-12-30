@@ -11,6 +11,7 @@ import 'package:flutter_hbb/mobile/widgets/android_quality_monitor.dart';
 import 'package:flutter_hbb/mobile/widgets/wireless_display.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_direct_touch.dart';
+import 'package:flutter_hbb/mobile/session_features.dart';
 import 'package:flutter_hbb/mobile/widgets/edge_toolbar_button.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse_widgets.dart';
@@ -830,12 +831,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       ]);
 
   bool get _canUseDirectTouch =>
-      isAndroid &&
-      gFFI.ffiModel.isPeerWindows &&
+      _features.desktopGestures &&
       !inputModel.relativeMouseMode.value;
 
   bool get _usesAndroidMouseGestures =>
-      isAndroid && gFFI.ffiModel.isPeerWindows && !gFFI.ffiModel.touchMode;
+      _features.desktopGestures && !gFFI.ffiModel.touchMode;
 
   Widget _buildDirectTouch(Widget image, {required bool handleSingleTouch}) {
     final ffi = gFFI;
@@ -895,6 +895,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       left: false,
                       bottom: false,
                       child: AndroidQualityMonitor(
+                        showTenBit: _features.tenBit,
                         model: gFFI.qualityMonitorModel,
                         video: _androidVideo.info,
                       ),
@@ -1137,7 +1138,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             padding: EdgeInsets.symmetric(vertical: 10),
             child: GestureHelp(
               touchMode: gFFI.ffiModel.touchMode,
-              androidDirectTouch: isAndroid && gFFI.ffiModel.isPeerWindows,
+              androidDirectTouch: _features.desktopGestures,
               onTouchModeChange: (t) {
                 _directTouchKey.currentState?.cancel();
                 gFFI.ffiModel.toggleTouchMode();
@@ -1399,6 +1400,12 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
 }
 
 
+MobileSessionFeatures get _features => MobileSessionFeatures(
+    android: isAndroid && !isWeb,
+    ios: isIOS && !isWeb,
+    peer: gFFI.ffiModel.pi.platform,
+    wireless: gFFI.ffiModel.pi.platformAdditions['pd_wireless'] == true);
+
 // 纹理生命周期与远程页面绑定，软件首帧保留画布初始化和回退路径。
 class _AndroidVideo {
   static const _channel = MethodChannel('private_desk/video');
@@ -1569,8 +1576,8 @@ class _AndroidVideo {
         }
         final started = await _channel.invokeMethod<String>('start', {
           'peer': peer, 'display': display,
-          'allowHdr': allowHdr,
-          'sdr10': sdr10,
+          'allowHdr': _features.tenBit && allowHdr,
+          'sdr10': _features.tenBit && sdr10,
           'white': int.tryParse(bind.mainGetLocalOption(key: 'pd-white')) ?? 0,
           'target': int.tryParse(bind.mainGetLocalOption(key: 'pd-target')) ?? 0,
           'width': width, 'height': height,
@@ -1947,25 +1954,27 @@ void showOptions(
               value: androidVideo.enabled,
               onChanged: (value) => androidVideo.setEnabled(value == true),
             ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              title: Text(chinese ? '允许 HDR10 高动态范围' : 'Allow HDR10'),
-              value: !androidVideo.sdr10 && androidVideo.allowHdr,
-              onChanged: androidVideo.enabled && !androidVideo.sdr10
-                  ? (value) => androidVideo.restartVideo(hdr: value == true)
-                  : null,
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(chinese ? '显示与色彩' : 'Display and color'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: androidVideo.enabled ? () {
-                // 画质菜单使用独立覆盖层，先关闭它再打开校准对话框。
-                close();
-                androidVideo.calibrate(context, chinese);
-              } : null,
-            ),
+            if (_features.tenBit) ...[
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                title: Text(chinese ? '允许 HDR10 高动态范围' : 'Allow HDR10'),
+                value: !androidVideo.sdr10 && androidVideo.allowHdr,
+                onChanged: androidVideo.enabled && !androidVideo.sdr10
+                    ? (value) => androidVideo.restartVideo(hdr: value == true)
+                    : null,
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(chinese ? '显示与色彩' : 'Display and color'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: androidVideo.enabled ? () {
+                  // 画质菜单使用独立覆盖层，先关闭它再打开校准对话框。
+                  close();
+                  androidVideo.calibrate(context, chinese);
+                } : null,
+              ),
+            ],
             if ((info['textureId'] as int? ?? -1) < 0)
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -1981,7 +1990,7 @@ void showOptions(
       for (final item in displayTogglesList.asMap().entries) ...[
         item.value,
         if (isAndroid && displayToggles[item.key].actionId == kShortcutActionToggleQualityMonitor)
-          const AndroidQualityMonitorSettings(),
+          AndroidQualityMonitorSettings(showTenBit: _features.tenBit),
       ],
     ];
 
@@ -2021,7 +2030,7 @@ void showOptions(
         },
       ));
     }
-    if (pi.platform == kPeerPlatformWindows && pi.platformAdditions['pd_wireless'] == true) {
+    if (_features.wirelessDisplay) {
       popupDialogMenus.add(ListTile(
         contentPadding: EdgeInsets.zero,
         visualDensity: VisualDensity.compact,

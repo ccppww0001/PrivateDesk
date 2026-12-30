@@ -1580,6 +1580,16 @@ impl<T: InvokeUiSession> Remote<T> {
         }
     }
 
+    fn refresh_extended_fps(&self) {
+        let mut lc = self.handler.lc.write().unwrap();
+        let requested = *lc.custom_fps.lock().unwrap();
+        if let Some(fps) = requested.filter(|v| *v > crate::refresh_rate::LEGACY as usize) {
+            let msg = lc.set_custom_fps(fps as _, false);
+            drop(lc);
+            self.handler.send(Data::Message(msg));
+        }
+    }
+
     // Currently, this function only considers decoding speed and queue length, not network delay.
     // The controlled end can consider auto fps as the maximum decoding fps.
     #[inline]
@@ -1600,7 +1610,15 @@ impl<T: InvokeUiSession> Remote<T> {
         let custom_fps = self.handler.lc.read().unwrap().custom_fps.clone();
         let custom_fps = custom_fps.lock().unwrap().clone();
         let mut custom_fps = custom_fps.unwrap_or(30);
-        if custom_fps < 5 || custom_fps > 120 {
+        if custom_fps > crate::refresh_rate::LEGACY as usize {
+            custom_fps = self
+                .handler
+                .lc
+                .read()
+                .unwrap()
+                .negotiated_fps(custom_fps as i32) as usize;
+        }
+        if custom_fps < 5 || custom_fps > u16::MAX as usize {
             custom_fps = 30;
         }
         let inactive_threshold = 15;
@@ -1819,6 +1837,7 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         self.handler.handle_peer_info(pi);
+                        self.refresh_extended_fps();
                         #[cfg(all(target_os = "windows", not(feature = "flutter")))]
                         self.check_clipboard_file_context();
                         if self.handler.is_default() {
@@ -2379,7 +2398,11 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                     }
                     Some(misc::Union::SwitchDisplay(s)) => {
+                        if let Some(pi) = self.handler.lc.write().unwrap().peer_info.as_mut() {
+                            pi.current_display = s.display;
+                        }
                         self.handler.handle_peer_switch_display(&s);
+                        self.refresh_extended_fps();
                         if let Some(thread) = self.video_threads.get_mut(&(s.display as usize)) {
                             thread.video_sender.send(MediaData::Reset).ok();
                         }
@@ -2616,7 +2639,11 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::PeerInfo(pi)) => {
+                    if let Some(info) = self.handler.lc.write().unwrap().peer_info.as_mut() {
+                        info.displays.clone_from(&pi.displays);
+                    }
                     self.handler.set_displays(&pi.displays);
+                    self.refresh_extended_fps();
                     self.handler.set_platform_additions(&pi.platform_additions);
                 }
                 Some(message::Union::ScreenshotResponse(response)) => {

@@ -241,6 +241,18 @@ class PrivateDeskDecoder(private val engine: FlutterEngine, private val window: 
         handler.post { worker.quitSafely() }
     }
 
+    @Keep
+    fun maxRefreshHz(): Int = Math.round(maxRefreshRate())
+
+    private fun maxRefreshRate(): Float {
+        val display = window.decorView.display ?: return 0f
+        if (Build.VERSION.SDK_INT < 23) return 0f
+        val mode = display.mode
+        return display.supportedModes.filter {
+            it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight
+        }.maxOfOrNull { it.refreshRate } ?: 0f
+    }
+
     // Rust 视频线程与网络收包线程独立。临时满队列只等待输入缓冲区归还，保留压缩帧的依赖关系。
     @Keep
     fun submit(peer: String, display: Int, codec: Int, key: Boolean, data: ByteArray): Boolean {

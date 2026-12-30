@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 customImageQualityWidget(
     {required double initQuality,
     required double initFps,
+    double maxFps = kMaxFps,
     required Function(double)? setQuality,
     required Function(double)? setFps,
     required bool showFps,
@@ -17,7 +18,7 @@ customImageQualityWidget(
       initQuality > (showMoreQuality ? kMaxMoreQuality : kMaxQuality)) {
     initQuality = kDefaultQuality;
   }
-  if (initFps < kMinFps || initFps > kMaxFps) {
+  if (initFps < kMinFps || initFps > maxFps) {
     initFps = kDefaultFps;
   }
   final qualityValue = initQuality.obs;
@@ -119,13 +120,16 @@ customImageQualityWidget(
                   child: Slider(
                     value: fpsValue.value,
                     min: kMinFps,
-                    max: kMaxFps,
-                    divisions: ((kMaxFps - kMinFps) / 5).round(),
+                    max: maxFps,
+                    // 扩展模式按整数选取，保留 120 和非五倍数的最高刷新率。
+                    divisions: maxFps > kMaxFps
+                        ? (maxFps - kMinFps).round()
+                        : ((kMaxFps - kMinFps) / 5).round(),
                     onChanged: setFps == null
                         ? null
                         : (double value) async {
-                            fpsValue.value = value;
-                            debouncerFps.value = value;
+                            fpsValue.value = value.roundToDouble();
+                            debouncerFps.value = fpsValue.value;
                           },
                   ),
                 ),

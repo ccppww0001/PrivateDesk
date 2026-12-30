@@ -47,6 +47,7 @@ message DisplayInfo {
   bool online = 6;
   bool cursor_embedded = 7;
   Resolution original_resolution = 8;
+  uint32 private_desk_max_hz = 1001;
   double scale = 9;
 }
 

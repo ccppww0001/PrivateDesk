@@ -5139,10 +5139,20 @@ impl Connection<'_> {
             }
         }
         if o.custom_fps > 0 {
+            let mut fps = o.custom_fps as u32;
+            if fps > crate::refresh_rate::LEGACY {
+                let source = if self.video_source().is_monitor() {
+                    display_service::get_display_info(self.display_idx)
+                        .map_or(0, |d| d.private_desk_max_hz)
+                } else {
+                    0
+                };
+                fps = crate::refresh_rate::limit(fps, source);
+            }
             video_service::VIDEO_QOS
                 .lock()
                 .unwrap()
-                .user_custom_fps(self.inner.id(), o.custom_fps as _);
+                .user_custom_fps(self.inner.id(), fps);
         }
         if let Some(q) = o.supported_decoding.clone().take() {
             scrap::codec::Encoder::update(scrap::codec::EncodingUpdate::Update(self.inner.id(), q));

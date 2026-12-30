@@ -631,6 +631,16 @@ fn run(vs: VideoService) -> ResultType<()> {
 
     let display_idx = vs.idx;
     #[cfg(windows)]
+    // 多屏共用网络调速结果，每个采集线程仍须遵守自身屏幕的上限。
+    let min_period = {
+        let hz = if vs.source.is_monitor() {
+            display_service::get_display_info(display_idx).map_or(0, |d| d.private_desk_max_hz)
+        } else {
+            0
+        };
+        Duration::from_secs_f32(1.0 / hz.max(crate::refresh_rate::LEGACY) as f32)
+    };
+    #[cfg(windows)]
     let dxgi_recovery_state = vs.dxgi_recovery_state.clone();
     let sp = vs.sp;
     let mut c = get_capturer(vs.source, display_idx, last_portable_service_running)?;
@@ -703,7 +713,7 @@ fn run(vs: VideoService) -> ResultType<()> {
         && vs.source.is_monitor() && !client_record && !record_incoming
     {
         // 先保留已可用的普通编码器，只有显示器和十位编码会话都就绪才替换。
-        let fps = (1.0 / spf.as_secs_f64()).round().clamp(1.0, 240.0) as u32;
+        let fps = (1.0 / spf.max(min_period).as_secs_f64()).round() as u32;
         if let Some(hdr) = c.try_hdr10(quality, fps) {
             desktop_detail = hdr_requested.is_some_and(|v| v.4);
             encoder = hdr;
@@ -784,6 +794,10 @@ fn run(vs: VideoService) -> ResultType<()> {
             &mut second_instant,
             &sp.name(),
         )?;
+        #[cfg(windows)]
+        {
+            spf = spf.max(min_period);
+        }
         // On macOS, a refresh here would destroy a hardware encoder that has been fed a frame but
         // not yet produced its first packet, restarting the warm-up forever. Defer until it has;
         // one that never does is still switched away from by max_fail_times in handle_one_frame.

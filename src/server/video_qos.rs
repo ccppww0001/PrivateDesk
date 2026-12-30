@@ -50,7 +50,9 @@ delay:
 // Constants
 pub const FPS: u32 = 30;
 pub const MIN_FPS: u32 = 1;
-pub const MAX_FPS: u32 = 120;
+pub const MAX_FPS: u32 = crate::refresh_rate::LEGACY;
+// 扩展请求已按实际显示模式校验，保留旧采集服务的独立上限。
+const MAX_STREAM_FPS: u32 = u16::MAX as u32;
 pub const INIT_FPS: u32 = 15;
 const MIN_AUTO_FPS: u32 = 5;
 
@@ -277,7 +279,7 @@ impl UserData {
                 fps = auto_adjust_fps;
             }
         }
-        fps.clamp(MIN_FPS, MAX_FPS)
+        fps.clamp(MIN_FPS, MAX_STREAM_FPS)
     }
 }
 
@@ -348,7 +350,7 @@ impl VideoQoS {
     // Get current FPS within valid range
     pub fn fps(&self) -> u32 {
         let fps = self.fps;
-        if fps >= MIN_FPS && fps <= MAX_FPS {
+        if fps >= MIN_FPS && fps <= MAX_STREAM_FPS {
             fps
         } else {
             FPS
@@ -415,11 +417,15 @@ impl VideoQoS {
     }
 
     pub fn user_custom_fps(&mut self, id: i32, fps: u32) {
-        if fps < MIN_FPS || fps > MAX_FPS {
+        if fps < MIN_FPS || fps > MAX_STREAM_FPS {
             return;
         }
         if let Some(user) = self.users.get_mut(&id) {
             user.custom_fps = Some(fps);
+            // 从高刷屏切到较慢的屏幕时，下一帧立即使用新上限。
+            if self.fps > MAX_FPS {
+                self.fps = self.fps.min(fps);
+            }
         }
     }
 
@@ -675,7 +681,7 @@ impl VideoQoS {
             .map(|u| u.fps_cap())
             .min()
             .unwrap_or(FPS)
-            .clamp(MIN_FPS, MAX_FPS)
+            .clamp(MIN_FPS, MAX_STREAM_FPS)
     }
 
     // Get latest quality settings from all users

@@ -71,6 +71,8 @@ impl AudioPlaybackStatus {
 }
 
 pub(super) struct AudioPlaybackWriter {
+    #[cfg(target_os = "android")]
+    config: AudioPlaybackConfig,
     audio_buffer: std::sync::Arc<std::sync::Mutex<ringbuf::HeapRb<f32>>>,
     discontinuity_generation: std::sync::Arc<AtomicUsize>,
     observed_discontinuity_generation: usize,
@@ -90,6 +92,8 @@ impl AudioPlaybackWriter {
         let buffer_capacity = audio_buffer.lock().unwrap().capacity();
         let observed_discontinuity_generation = discontinuity_generation.load(Ordering::Relaxed);
         Ok(Self {
+            #[cfg(target_os = "android")]
+            config,
             audio_buffer,
             discontinuity_generation,
             observed_discontinuity_generation,
@@ -120,6 +124,10 @@ impl AudioPlaybackWriter {
         };
         let generation = self.discontinuity_generation.load(Ordering::Relaxed);
         let channels = self.recovery.channels;
+        #[cfg(target_os = "android")]
+        if trim_android_backlog(&mut buffer, self.config, requested_samples) {
+            self.recovery.begin_discontinuity();
+        }
         let samples = buffer.occupied_len().min(requested_samples) / channels * channels;
         buffer.pop_slice(&mut self.buffered_input[..samples]);
         drop(buffer);
@@ -161,6 +169,26 @@ impl AudioPlaybackWriter {
             }
         }
     }
+}
+
+// 按设备实际采样率和完整声道帧跳过旧音频，留足本次输出和短时网络抖动所需的数据。
+#[cfg(any(target_os = "android", test))]
+fn trim_android_backlog(
+    buffer: &mut ringbuf::HeapRb<f32>,
+    config: AudioPlaybackConfig,
+    requested_samples: usize,
+) -> bool {
+    const MAX_BACKLOG_MS: usize = 120;
+    const KEEP_MS: usize = 40;
+    let frames = buffer.occupied_len() / config.channels;
+    let requested = requested_samples.div_ceil(config.channels);
+    let backlog = frames.saturating_sub(requested);
+    let frames_for = |ms| config.sample_rate as usize * ms / MILLISECONDS_PER_SECOND;
+    if backlog <= frames_for(MAX_BACKLOG_MS) {
+        return false;
+    }
+    buffer.skip((backlog - frames_for(KEEP_MS)) * config.channels);
+    true
 }
 
 impl AudioPlaybackRecovery {

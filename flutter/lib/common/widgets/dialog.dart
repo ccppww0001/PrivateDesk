@@ -1897,13 +1897,21 @@ customImageQualityDialog(SessionID sessionId, String id, FFI ffi) async {
   initFps = fpsOption == null
       ? kDefaultFps
       : double.tryParse(fpsOption) ?? kDefaultFps;
-  if (initFps < kMinFps || initFps > kMaxFps) {
+  final limit = hideFps || isWeb
+      ? null
+      : await bind.sessionGetOption(
+          sessionId: sessionId, arg: 'private-desk-fps-limit');
+  final maxFps = double.tryParse(limit ?? '') ?? kMaxFps;
+  if (!initFps.isFinite || initFps < kMinFps) {
     initFps = kDefaultFps;
+  } else if (initFps > maxFps) {
+    initFps = maxFps;
   }
 
   final content = customImageQualityWidget(
       initQuality: initQuality,
       initFps: initFps,
+      maxFps: maxFps,
       setQuality: (v) => setCustomValues(quality: v),
       setFps: (v) => setCustomValues(fps: v),
       showFps: !hideFps,

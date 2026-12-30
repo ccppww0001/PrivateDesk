@@ -874,6 +874,8 @@ pub(super) fn update_sync_displays(all: &Vec<Display>) -> Vec<DisplayInfo> {
                 y: d.origin().1 as _,
                 width: d.width() as _,
                 height: d.height() as _,
+                #[cfg(windows)]
+                private_desk_max_hz: crate::platform::max_refresh_hz(&display_name),
                 name: display_name,
                 online: d.is_online(),
                 cursor_embedded: false,

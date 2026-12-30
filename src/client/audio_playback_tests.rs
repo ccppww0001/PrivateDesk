@@ -16,6 +16,41 @@ const TRANSITION_FRAMES: usize =
 const MAX_SAMPLE_STEP: f32 = 0.01;
 
 #[test]
+fn android_playback_keeps_recent_audio_after_a_stall() {
+    for (sample_rate, channels) in [(48_000, 2), (44_100, 1)] {
+        let config = AudioPlaybackConfig {
+            sample_rate,
+            channels,
+        };
+        let packet = sample_rate as usize / 100 * channels;
+        let mut buffer = ringbuf::HeapRb::new(100 * packet);
+        for i in 0..100 {
+            buffer.push_slice(&vec![i as f32; packet]);
+        }
+        assert!(super::trim_android_backlog(&mut buffer, config, packet));
+        assert_eq!(buffer.occupied_len(), 5 * packet);
+        assert_eq!(buffer.pop(), Some(95.0));
+    }
+}
+
+#[test]
+fn android_playback_preserves_the_device_request_and_short_jitter() {
+    let config = AudioPlaybackConfig {
+        sample_rate: SAMPLE_RATE,
+        channels: CHANNELS,
+    };
+    let packet = SAMPLE_RATE as usize / 100 * CHANNELS;
+    let mut buffer = ringbuf::HeapRb::new(16 * packet);
+    buffer.push_slice(&vec![0.5; 16 * packet]);
+    assert!(!super::trim_android_backlog(
+        &mut buffer,
+        config,
+        4 * packet
+    ));
+    assert_eq!(buffer.occupied_len(), 16 * packet);
+}
+
+#[test]
 fn writing_audio_observes_discard_and_releases_buffer_lock() {
     const INPUT: [f32; 4] = [0.1, 0.2, 0.3, 0.4];
     const GENERATION: usize = 7;

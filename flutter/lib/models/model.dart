@@ -20,6 +20,7 @@ import 'package:flutter_hbb/models/group_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/printer_model.dart';
+import 'package:flutter_hbb/mobile/session_features.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/shortcut_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
@@ -1406,10 +1407,11 @@ class FfiModel with ChangeNotifier {
       final optLocal = bind.mainGetLocalOption(key: kOptionTouchMode);
       if (optLocal != '') {
         _touchMode = optLocal == 'Y';
-      } else if (isAndroid &&
-          isPeerWindows &&
+      } else if (isAndroid && !isWeb &&
+          connType == ConnType.defaultConn &&
+          MobileSessionFeatures.desktopPeer(_pi.platform) &&
           const bool.fromEnvironment('PRIVATE_DESK_ANDROID_TOUCH_DEFAULT')) {
-        // 定制安装包首次连接 Windows 时启用直接触屏，显式选择的模式优先。
+        // 定制安装包首次连接桌面系统时启用直接触屏，显式选择的模式优先。
         _touchMode = true;
       } else {
         final optSession = await bind.sessionGetOption(

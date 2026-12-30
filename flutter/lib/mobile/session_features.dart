@@ -14,9 +14,11 @@ class MobileSessionFeatures {
   final String peer;
   final bool wireless;
 
-  bool get desktopGestures => (android || ios) &&
+  static bool desktopPeer(String platform) =>
       const {kPeerPlatformWindows, kPeerPlatformLinux, kPeerPlatformMacOS}
-          .contains(peer);
+          .contains(platform);
+
+  bool get desktopGestures => (android || ios) && desktopPeer(peer);
 
   // 十位解码使用安卓原生显示层，发送端目前只在 Windows 实现。
   bool get tenBit => android && peer == kPeerPlatformWindows;

@@ -763,10 +763,14 @@ mod tests {
             bail!("Needs an isolated Windows runner");
         }
         let mut mode = PrivacyModeImpl::new(PRIVACY_MODE_IMPL);
+        assert!(virtual_display_manager::is_virtual_display_supported());
         let before = scrap::Display::all()?.len();
         let added = virtual_display_manager::amyuni_idd::prepare_privacy_monitor(|| false)?;
         mode.add_prepared_virtual_display(added.ok_or_else(|| hbb_common::anyhow::anyhow!("Expected a new monitor"))?)?;
-        assert!(mode.turn_on_privacy(55)?);
+        if let Err(error) = mode.turn_on_privacy(55) {
+            mode.restore_plug_out_monitor();
+            return Err(error);
+        }
         check_current_displays()?;
         {
             let displays = scrap::Display::all()?;

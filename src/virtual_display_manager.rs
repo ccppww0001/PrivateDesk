@@ -28,6 +28,18 @@ pub fn get_cur_device_string() -> &'static str {
 pub fn is_virtual_display_supported() -> bool {
     #[cfg(target_os = "windows")]
     {
+        // 无兼容性清单的启动器会让 VerifyVersionInfoW 报告旧版本。
+        // 与安装程序一致，从系统读取真实构建号，仍要求 Windows 10 2004 或更高版本。
+        use winapi::um::winnt::OSVERSIONINFOW;
+        #[link(name = "ntdll")]
+        extern "system" {
+            fn RtlGetVersion(info: *mut OSVERSIONINFOW) -> i32;
+        }
+        let mut info: OSVERSIONINFOW = unsafe { std::mem::zeroed() };
+        info.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        if unsafe { RtlGetVersion(&mut info) } == 0 {
+            return info.dwMajorVersion >= 10 && info.dwBuildNumber >= 19041;
+        }
         is_windows_version_or_greater(10, 0, 19041, 0, 0)
     }
     #[cfg(not(target_os = "windows"))]

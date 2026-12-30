@@ -1,5 +1,4 @@
 use super::{win_input, PrivacyMode, PrivacyModeState, INVALID_PRIVACY_MODE_CONN_ID};
-use base::platform::windows::is_windows_version_or_greater;
 use hbb_common::{allow_err, log, ResultType};
 
 #[path = "win_overlay.rs"]
@@ -10,7 +9,7 @@ pub(super) const PRIVACY_MODE_IMPL: &str = super::PRIVACY_MODE_IMPL_WIN_EXCLUDE_
 pub(super) fn is_supported() -> bool {
     // https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity
     // https://en.wikipedia.org/wiki/Windows_10_version_history
-    is_windows_version_or_greater(10, 0, 19041, 0, 0)
+    crate::virtual_display_manager::is_virtual_display_supported()
 }
 
 // 支持排除捕获的系统可以直接创建本进程窗口，无需额外的窗口注入组件。

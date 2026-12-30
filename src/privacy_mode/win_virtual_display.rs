@@ -59,6 +59,21 @@ fn check_active_displays(displays: impl Iterator<Item = DISPLAY_DEVICEW>) -> Res
     Ok(())
 }
 
+// 物理输出关闭后，间接显示驱动可能允许创建桌面复制对象，却一直不给首帧。
+// 仅在确认没有物理输出时使用虚拟主屏的 GDI 像素采集。
+pub(crate) fn privacy_capturer(display: scrap::Display) -> ResultType<scrap::Capturer> {
+    use scrap::TraitCapturer;
+    check_current_displays()?;
+    if !virtual_display_manager::amyuni_idd::is_my_display(&display.name()) {
+        bail!("Privacy display is not active");
+    }
+    let mut capture = scrap::Capturer::new(display)?;
+    if !capture.is_gdi() && !capture.set_gdi() {
+        bail!("Failed to initialize privacy display capture");
+    }
+    Ok(capture)
+}
+
 fn check_current_displays() -> ResultType<()> {
     check_active_displays((0..).map_while(|index| {
         let mut display: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
@@ -777,15 +792,17 @@ mod tests {
             let display = displays.into_iter().find(|d| d.is_primary()
                 && virtual_display_manager::amyuni_idd::is_my_display(&d.name()))
                 .ok_or_else(|| hbb_common::anyhow::anyhow!("Missing virtual primary"))?;
-            let mut capture = scrap::Capturer::new(display)?;
+            let mut capture = privacy_capturer(display)?;
             let mut received = false;
+            let mut last = None;
             for _ in 0..30 {
-                if capture.frame(Duration::from_millis(100)).is_ok() {
-                    received = true;
-                    break;
+                match capture.frame(Duration::from_millis(100)) {
+                    Ok(_) => { received = true; break; }
+                    Err(err) => last = Some(err),
                 }
+                thread::sleep(Duration::from_millis(100));
             }
-            assert!(received, "No frame received from privacy desktop");
+            assert!(received, "No frame received from privacy desktop: {last:?}");
         }
         mode.turn_off_privacy(55, None)?;
         assert_eq!(scrap::Display::all()?.len(), before);

@@ -29,6 +29,8 @@ pub mod macos;
 #[cfg(windows)]
 mod win_virtual_display;
 #[cfg(windows)]
+pub(crate) use win_virtual_display::privacy_capturer;
+#[cfg(windows)]
 pub use win_virtual_display::{check_privacy_mode, restore_reg_connectivity};
 
 pub const INVALID_PRIVACY_MODE_CONN_ID: i32 = 0;

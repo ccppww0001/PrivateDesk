@@ -337,6 +337,11 @@ fn create_capturer(
     if privacy_mode_id > 0 {
         #[cfg(windows)]
         {
+            if crate::privacy_mode::is_current_privacy_mode_impl(
+                crate::privacy_mode::PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY,
+            ) && crate::virtual_display_manager::is_amyuni_idd() {
+                return Ok(Box::new(crate::privacy_mode::privacy_capturer(display)?));
+            }
             // Windows Mode 1 can cover every local monitor with overlay windows,
             // but the legacy magnifier capture backend is still single-monitor
             // constrained. Keep display-switch gating aligned with that backend

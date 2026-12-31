@@ -105,6 +105,7 @@ void main() {
         'width': 1920,
         'height': 1080,
         'hz': 60,
+        'custom': true,
         'dpi': 100,
         'modes': [
           [1920, 1080, 60],
@@ -127,6 +128,39 @@ void main() {
       ack(active);
       await tester.pump(const Duration(milliseconds: 200));
       expect(selected, [1]);
+      await click('Custom display mode');
+      await click('Use local display settings');
+      await click('Apply');
+      expect(binding.requests.last, {
+        'action': 'configure',
+        'width': panel.width.toInt(),
+        'height': panel.height.toInt(),
+        'hz': 120,
+        'dpi': 100
+      });
+      ack({...active, 'action': 'configure'});
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.enterText(find.widgetWithText(TextField, 'Width'), '100');
+      await tester.pump();
+      expect(find.textContaining('Width and height 640'), findsOneWidget);
+      final apply = tester.widget<TextButton>(
+          find.widgetWithText(TextButton, 'Apply'));
+      expect(apply.onPressed, isNull);
+      await tester.enterText(find.widgetWithText(TextField, 'Width'), '2222');
+      await tester.enterText(find.widgetWithText(TextField, 'Height'), '1334');
+      await tester.enterText(find.widgetWithText(TextField, 'Refresh rate'), '100');
+      await tester.pump();
+      await click('Apply');
+      expect(binding.requests.last, {
+        'action': 'configure',
+        'width': 2222,
+        'height': 1334,
+        'hz': 100,
+        'dpi': 100
+      });
+      ack({...active, 'action': 'configure'});
+      await tester.pump(const Duration(milliseconds: 200));
+      await click('Custom display mode');
       await click('Resolution and refresh rate');
       await click('1280 × 720 · 120 Hz');
       await click('Windows scaling');

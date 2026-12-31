@@ -53,7 +53,11 @@ fn execute(lease: &mut Option<Lease>, command: Request, allowed: bool) -> Result
             let Some(screen) = lease.as_mut() else {
                 bail!("Open a wireless display first.")
             };
-            screen.configure(width, height, hz, dpi)?;
+            let result = screen.configure(width, height, hz, dpi);
+            if screen.detached() {
+                *lease = None;
+            }
+            result?;
         }
         _ => {}
     }

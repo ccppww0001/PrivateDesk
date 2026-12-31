@@ -166,6 +166,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARA
                     EnumDisplayMonitors(null_mut(), null_mut(), Some(paint_monitor), dc as LPARAM);
                 }
             });
+            EnumDisplayMonitors(null_mut(), null_mut(), Some(paint_exit_hint), dc as LPARAM);
             EndPaint(hwnd, &ps);
         }
         WM_CLOSE => {}
@@ -180,6 +181,47 @@ struct Wallpaper {
     pixels: Vec<u8>,
 }
 thread_local! { static WALLPAPER: RefCell<Option<Wallpaper>> = RefCell::new(None); }
+
+unsafe extern "system" fn paint_exit_hint(
+    _: HMONITOR,
+    _: HDC,
+    rect: *mut RECT,
+    data: LPARAM,
+) -> BOOL {
+    let dc = data as HDC;
+    let monitor = &*rect;
+    let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    let mut bounds = RECT {
+        left: (monitor.right - x - 500).max(monitor.left - x),
+        top: (monitor.bottom - y - 45).max(monitor.top - y),
+        right: monitor.right - x - 12,
+        bottom: monitor.bottom - y - 12,
+    };
+    // 在壁纸上保留深色底，保证提示文字在浅色图片上也能辨认。
+    let text: Vec<u16> = "按 Ctrl + P 退出隐私模式\0".encode_utf16().collect();
+    let mut measured = bounds;
+    DrawTextW(
+        dc,
+        text.as_ptr(),
+        -1,
+        &mut measured,
+        DT_CALCRECT | DT_SINGLELINE,
+    );
+    bounds.left = (bounds.right - (measured.right - measured.left) - 16).max(bounds.left);
+    FillRect(dc, &bounds, GetStockObject(BLACK_BRUSH as _) as _);
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, 0x00ffffff);
+    bounds.right -= 8;
+    DrawTextW(
+        dc,
+        text.as_ptr(),
+        -1,
+        &mut bounds,
+        DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+    );
+    1
+}
 
 unsafe extern "system" fn paint_monitor(
     _: HMONITOR,

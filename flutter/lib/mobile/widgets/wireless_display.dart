@@ -93,6 +93,20 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
   String? _pending;
   bool get _busy => _pending != null;
   String? _expanded;
+  final _width = TextEditingController();
+  final _height = TextEditingController();
+  final _hz = TextEditingController();
+  bool _custom = false;
+
+  WirelessDisplayMode? get _customMode {
+    final w = int.tryParse(_width.text);
+    final h = int.tryParse(_height.text);
+    final hz = int.tryParse(_hz.text);
+    if (w == null || h == null || hz == null ||
+        w < 640 || w > 7680 || h < 640 || h > 7680 ||
+        w * h > 33177600 || hz < 24 || hz > 240) return null;
+    return WirelessDisplayMode(w, h, hz);
+  }
 
   WirelessDisplayMode get _local {
     final view = View.of(context);
@@ -128,6 +142,9 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
 
   @override
   void dispose() {
+    _width.dispose();
+    _height.dispose();
+    _hz.dispose();
     _requestTimeout?.cancel();
     widget.ffi.ffiModel.removeListener(_onScreenUpdate);
     super.dispose();
@@ -149,6 +166,11 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
       unawaited(widget.onSelectDisplay(index));
     }
     _modeValue = "${screen['width']}x${screen['height']}@${screen['hz']}";
+    if (!_custom) {
+      _width.text = '${screen['width'] ?? ''}';
+      _height.text = '${screen['height'] ?? ''}';
+      _hz.text = '${screen['hz'] ?? ''}';
+    }
     if (!mounted) return;
     setState(() {
       _pending = null;
@@ -288,7 +310,46 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
               if (active && index >= 0)
                 Text(
                     "${_chinese ? '副屏' : 'Display'} ${index + 1}  ${screen['width']} × ${screen['height']} · ${screen['hz']} Hz"),
-              if (active && selectedMode != null) ...[
+              if (active && screen['custom'] == true) ...[
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_chinese ? '自定义显示参数' : 'Custom display mode'),
+                  value: _custom,
+                  onChanged: appEnabled ? (v) => setState(() => _custom = v) : null,
+                ),
+                if (_custom) ...[
+                  TextButton(
+                    onPressed: appEnabled ? () => setState(() {
+                      _width.text = '${local.width}';
+                      _height.text = '${local.height}';
+                      _hz.text = '${local.hz}';
+                    }) : null,
+                    child: Text(_chinese ? '使用本机屏幕参数' : 'Use local display settings'),
+                  ),
+                  Row(children: [
+                    for (final field in [
+                      (_width, _chinese ? '宽度' : 'Width'),
+                      (_height, _chinese ? '高度' : 'Height'),
+                      (_hz, _chinese ? '刷新率' : 'Refresh rate'),
+                    ])
+                      Expanded(child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: TextField(
+                          controller: field.$1,
+                          enabled: appEnabled,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(labelText: field.$2),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      )),
+                  ]),
+                  if (_customMode == null)
+                    Text(_chinese
+                        ? '宽高范围 640–7680，总像素不超过 33177600，刷新率范围 24–240 Hz。'
+                        : 'Width and height 640–7680, up to 33177600 pixels, refresh rate 24–240 Hz.'),
+                ],
+              ],
+              if (active && selectedMode != null && !_custom) ...[
                 _choice(
                     _chinese ? '分辨率与刷新率' : 'Resolution and refresh rate',
                     selectedMode.value,
@@ -343,9 +404,9 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
                   )
                 else ...[
                   TextButton(
-                    onPressed: appEnabled && selectedMode != null
+                    onPressed: appEnabled && (_custom ? _customMode != null : selectedMode != null)
                         ? () => _send('configure',
-                            mode: selectedMode, dpi: selectedDpi ?? 0)
+                            mode: _custom ? _customMode : selectedMode, dpi: selectedDpi ?? 0)
                         : null,
                     child: Text(_chinese ? '应用' : 'Apply'),
                   ),

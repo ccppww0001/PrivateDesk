@@ -2,7 +2,7 @@ name: PrivateDesk Windows x64
 
 on:
   push:
-    branches: [privatedesk/windows-video]
+    branches: [privatedesk/windows-video, privatedesk/adaptive-display]
   workflow_dispatch:
 
 permissions:
@@ -123,6 +123,14 @@ jobs:
             Copy-Item -LiteralPath "$env:RUNNER_TEMP/amyuni/usbmmidd_v2/$name" -Destination "$dest/$name" -ErrorAction Stop
           }
 
+      - name: Bundle optional signed display driver
+        shell: pwsh
+        run: |
+          $archive = 'res/vdd/VirtualDisplayDriver-x64.Driver.Only.zip'
+          Invoke-WebRequest 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip' -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066') { throw 'Unexpected driver package' }
+          Copy-Item res/vdd flutter/build/windows/x64/runner/Release/ -Recurse
+
       - name: Upload Windows client
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -138,3 +146,11 @@ jobs:
           Copy-Item 'flutter/build/windows/x64/runner/Release/usbmmidd_v2' $deps -Recurse
           cargo test --locked --release --lib --features flutter,hwcodec,vram -- wireless_ virtual_screen_ mode_one_covers extend_then_restore --include-ignored --test-threads=1 --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify optional driver through the same session and privacy paths
+        shell: powershell
+        run: |
+          ./.github/tests/install-vdd.ps1
+          cargo test --locked --release --lib --features flutter,hwcodec,vram -- extend_then_restore virtual_screen_ accepts_custom_modes --include-ignored --test-threads=1 --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./res/vdd/install.ps1 -Remove

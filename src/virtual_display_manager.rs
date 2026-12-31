@@ -11,6 +11,7 @@ const IDD_IMPL_RUSTDESK: &str = "rustdesk_idd";
 const IDD_IMPL_AMYUNI: &str = "amyuni_idd";
 const IDD_PLUG_OUT_ALL_INDEX: i32 = -1;
 
+pub(crate) mod vdd;
 pub(crate) mod wireless;
 
 pub fn is_amyuni_idd() -> bool {

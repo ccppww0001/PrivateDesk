@@ -230,6 +230,7 @@ pub fn prepare_virtual_display(
 ) -> ResultType<Option<oneshot::Receiver<ResultType<Option<u32>>>>> {
     const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
     if get_supported_impl(impl_key) != PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
+        || crate::virtual_display_manager::vdd::available()
         || !crate::virtual_display_manager::is_amyuni_idd()
         || !crate::virtual_display_manager::is_virtual_display_supported()
         || get_privacy_mode_conn_id()
@@ -314,7 +315,11 @@ async fn turn_on_privacy_async(
     // Wait at most 7.5 seconds for the result.
     // Because it may take a long time to turn on the privacy mode with amyuni idd.
     // Some laptops may take time to plug in a virtual display.
-    match hbb_common::timeout(7500, rx).await {
+    #[cfg(windows)]
+    let timeout = if crate::virtual_display_manager::vdd::available() { 35000 } else { 7500 };
+    #[cfg(not(windows))]
+    let timeout = 7500;
+    match hbb_common::timeout(timeout, rx).await {
         Ok(res) => match res {
             Ok(res) => res,
             Err(e) => Some(Err(anyhow!(e.to_string()))),

@@ -1,5 +1,5 @@
-//! 无线副屏只接管本连接新建的唯一一块 Amyuni 显示器。
-use super::{amyuni_idd, windows, AMYUNI_IDD_DEVICE_STRING};
+//! 无线副屏只接管本连接新建的唯一一块虚拟显示器。
+use super::{amyuni_idd, vdd, windows, AMYUNI_IDD_DEVICE_STRING};
 use hbb_common::{bail, log, ResultType};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +16,7 @@ pub(crate) fn active() -> bool {
 
 pub(crate) struct Lease {
     name: String,
+    advanced: bool,
     restore_scale: Option<u32>,
 }
 
@@ -51,10 +52,22 @@ impl Lease {
         }
         let mut lease = Self {
             name: String::new(),
+            advanced: vdd::available(),
             restore_scale: None,
         };
         if crate::privacy_mode::is_in_privacy_mode() || amyuni_idd::get_monitor_count() != 0 {
             bail!("Exit privacy mode and disconnect existing virtual displays first.");
+        }
+        if lease.advanced {
+            let (w, h, hz) = target;
+            let mode = if w == 0 || h == 0 {
+                (1920, 1080, 60)
+            } else {
+                (w, h, if hz == 0 { 60 } else { hz })
+            };
+            lease.name = vdd::enable(mode)?;
+            lease.apply_custom(mode)?;
+            return Ok(lease);
         }
         // 复用已签名驱动的安装和首帧稳定检查，不执行隐私模式的主屏切换和物理屏禁用。
         if amyuni_idd::prepare_privacy_monitor(|| false)?.is_none() {
@@ -75,6 +88,20 @@ impl Lease {
         Ok(lease)
     }
 
+    fn apply_custom(&self, (w, h, hz): (u32, u32, u32)) -> ResultType<()> {
+        modes::apply(&self.name, w, h, hz)?;
+        modes::verify_extended(&self.name)?;
+        let actual = modes::describe(&self.name)?;
+        if actual["width"] != w || actual["height"] != h || actual["hz"] != hz {
+            bail!("Windows did not apply the requested display mode.");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn detached(&self) -> bool {
+        self.name.is_empty()
+    }
+
     pub(crate) fn matches(&self, name: &str) -> bool {
         name.trim_end_matches('\0').eq_ignore_ascii_case(&self.name)
     }
@@ -83,6 +110,7 @@ impl Lease {
         modes::verify_extended(&self.name)?;
         let mut data = modes::describe(&self.name)?;
         let (current, choices) = dpi::options(&self.name).unwrap_or_default();
+        data["custom"] = json!(self.advanced);
         data["dpi"] = json!(current);
         data["scales"] = json!(choices);
         Ok(data)
@@ -97,8 +125,24 @@ impl Lease {
     ) -> ResultType<()> {
         let previous = self.describe()?;
         if previous["width"] != width || previous["height"] != height || previous["hz"] != hz {
-            modes::apply(&self.name, width, height, hz)?;
-            modes::verify_extended(&self.name)?;
+            if self.advanced {
+                let mode = (width, height, hz);
+                if !vdd::valid(mode) {
+                    bail!("Invalid display mode.");
+                }
+                // 新模式需要重新枚举驱动，不能复用之前的 DISPLAY 编号。
+                if !previous["modes"]
+                    .as_array()
+                    .is_some_and(|all| all.contains(&json!(mode)))
+                {
+                    self.detach()?;
+                    self.name = vdd::enable(mode)?;
+                }
+                self.apply_custom(mode)?;
+            } else {
+                modes::apply(&self.name, width, height, hz)?;
+                modes::verify_extended(&self.name)?;
+            }
         }
         if scale > 0 && previous["dpi"] != scale {
             let (before, _) = dpi::options(&self.name)?;
@@ -109,6 +153,19 @@ impl Lease {
     }
 
     pub(crate) fn detach(&mut self) -> ResultType<()> {
+        if self.advanced && !self.name.is_empty() {
+            if vdd::is_display(&self.name) {
+                modes::verify_extended(&self.name)?;
+                if let Some(scale) = self.restore_scale.take() {
+                    if let Err(e) = dpi::set(&self.name, scale) {
+                        log::warn!("Display scaling restore: {}", e);
+                    }
+                }
+            }
+            vdd::disable()?;
+            self.name.clear();
+            return Ok(());
+        }
         if self.name.is_empty() || !amyuni_idd::is_my_display(&self.name) {
             self.name.clear();
             return Ok(());
@@ -171,7 +228,14 @@ mod tests {
         assert_eq!(info["width"], 1920);
         assert_eq!(info["height"], 1080);
         assert!(lease.configure(1, 1, 1, 0).is_err());
-        lease.configure(1600, 900, 0, 0)?;
+        if lease.advanced {
+            assert_eq!(info["custom"], true);
+            lease.configure(2222, 1334, 100, 0)?;
+            let now = lease.describe()?;
+            assert_eq!(now["width"], 2222);
+            assert_eq!(now["hz"], 100);
+        }
+        lease.configure(1600, 900, if lease.advanced { 60 } else { 0 }, 0)?;
         let info = lease.describe()?;
         assert_eq!(info["width"], 1600);
         assert_eq!(info["height"], 900);

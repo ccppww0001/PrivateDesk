@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/desktop/widgets/install_directory_confirmation.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/mobile/widgets/android_quality_monitor.dart' show androidSessionChinese;
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
@@ -68,6 +69,8 @@ class _InstallPageBodyState extends State<_InstallPageBody>
   late final TextEditingController controller;
   final RxBool startmenu = true.obs;
   final RxBool desktopicon = true.obs;
+  final RxBool vdd = true.obs;
+  late final bool bundledVdd;
   final RxBool printer = false.obs;
   final RxBool showProgress = false.obs;
   final RxBool btnEnabled = true.obs;
@@ -84,6 +87,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
     final installOptions = jsonDecode(bind.installInstallOptions());
     startmenu.value = installOptions['STARTMENUSHORTCUTS'] != '0';
     desktopicon.value = installOptions['DESKTOPSHORTCUTS'] != '0';
+    bundledVdd = installOptions['VDD'] == '1';
     printer.value = installOptions['PRINTER'] == '1';
   }
 
@@ -211,6 +215,11 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                   .marginOnly(bottom: 7),
               Option(desktopicon, label: 'Create desktop icon')
                   .marginOnly(bottom: 7),
+              if (bundledVdd)
+                Option(vdd, label: !androidSessionChinese
+                    ? 'Install advanced virtual display driver'
+                    : '安装高级虚拟显示驱动（无线副屏）')
+                    .marginOnly(bottom: 7),
               Option(printer, label: 'Install {$appName} Printer'),
               Container(
                   padding: EdgeInsets.all(12),
@@ -307,6 +316,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
       String args = '';
       if (startmenu.value) args += ' startmenu';
       if (desktopicon.value) args += ' desktopicon';
+      if (bundledVdd && vdd.value) args += ' vdd';
       if (printer.value) args += ' printer';
       bind.installInstallMe(options: args, path: installPath);
     }

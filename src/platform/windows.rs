@@ -103,6 +103,7 @@ mod acl;
 pub(crate) mod installer_files;
 mod installer_handoff;
 mod installer_shell;
+mod vdd_setup;
 pub(crate) mod keyboard;
 mod verified_update;
 mod msi_registry;
@@ -1376,6 +1377,9 @@ pub fn get_install_options() -> String {
     let app_name = crate::get_app_name();
     let subkey = format!(".{}", app_name.to_lowercase());
     let mut opts = HashMap::new();
+    if vdd_setup::bundled() {
+        opts.insert("VDD", "1".to_owned());
+    }
 
     let desktop_shortcuts = get_reg_of_hkcr(&subkey, REG_NAME_INSTALL_DESKTOPSHORTCUTS);
     if let Some(desktop_shortcuts) = desktop_shortcuts {
@@ -1851,14 +1855,14 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
         import_config = get_import_config(&exe),
     );
-    run_cmds(
-        InstallCommands {
-            script: cmds,
-            files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],
-        },
-        debug,
-        "install",
-    )?;
+    let mut install = InstallCommands {
+        script: cmds,
+        files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],
+    };
+    if options.split_whitespace().any(|opt| opt == "vdd") && vdd_setup::bundled() {
+        vdd_setup::append(&mut install, false)?;
+    }
+    run_cmds(install, debug, "install")?;
     run_after_run_cmds(silent);
     Ok(())
 }
@@ -1969,7 +1973,10 @@ pub fn uninstall_me(kill_self: bool) -> ResultType<()> {
             }
         }
     }
-    run_cmds(get_uninstall(kill_self, true)?, true, "uninstall")
+    // 升级也会调用 get_uninstall，只有显式卸载才移除专用设备。
+    let mut uninstall = InstallCommands::from(get_uninstall(kill_self, true)?);
+    vdd_setup::append(&mut uninstall, true)?;
+    run_cmds(uninstall, true, "uninstall")
 }
 
 fn write_vbs(cmds: String, tip: &str) -> ResultType<PathBuf> {

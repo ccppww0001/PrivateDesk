@@ -1,8 +1,8 @@
-## PrivateDesk 高级虚拟显示与隐私退出
+## PrivateDesk 0.96 · 一体化驱动安装、自定义副屏与本机隐私退出
 
 被控端在黑屏或自定义壁纸右下角显示退出提示。本机按 **Ctrl + P** 退出隐私模式。
 
-Windows x64 完整包提供可选的 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3)（26.12.3，支持自定义显示模式，许可证随包提供）。安装 PrivateDesk 服务后，由本机管理员在完整包目录的 Windows PowerShell 中执行 `./vdd/install.ps1`，确认 SignPath Foundation 的安装提示。脚本需要系统允许执行，保留系统签名与安全策略。已有其他软件的同款驱动时请保留原配置，继续使用兼容模式。关闭虚拟屏后执行 `./vdd/install.ps1 -Remove` 移除专用设备并恢复使用 Amyuni，驱动存储中的共享包保留。
+Windows x64 完整包提供可选的 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3)（26.12.3，支持自定义显示模式，许可证随包提供）。双击 Windows 安装程序，保留默认勾选的“安装高级虚拟显示驱动”，按 Windows 提示确认 SignPath Foundation。升级时复用已安装的专用设备，卸载客户端时移除。静默部署可显式传入 `--silent-install vdd=1`，首次使用仍可能需要确认发布者。完整压缩包也可由管理员执行 `./vdd/install.ps1`。脚本需要系统允许执行，保留系统签名与安全策略。已有其他软件的同款驱动时请保留原配置，继续使用兼容模式。关闭虚拟屏后执行 `./vdd/install.ps1 -Remove` 移除专用设备并恢复使用 Amyuni，驱动存储中的共享包保留。
 
 在已授权、加密且有键鼠权限的会话中打开无线副屏。高级驱动按控制端屏幕参数创建副屏。打开“自定义显示参数”可填宽度、高度和刷新率，或选择“使用本机屏幕参数”。每边 640 至 7680 像素，总计最多 33177600 像素，刷新率 24 至 240 赫兹，实际可用组合由 Windows 决定。新增模式会短暂断开副屏，窗口可能移回主屏。显示刷新率与视频传输帧率分别计量。关闭远程屏幕的隐私模式沿用原始分辨率或预设分辨率，默认 1920 × 1080、60 赫兹。
 

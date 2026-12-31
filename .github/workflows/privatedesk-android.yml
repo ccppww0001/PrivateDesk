@@ -2,7 +2,7 @@ name: PrivateDesk Android arm64
 
 on:
   push:
-    branches: [privatedesk/adaptive-display]
+    branches: [privatedesk/adaptive-display, privatedesk/release-0.96]
   workflow_dispatch:
 permissions:
   contents: read

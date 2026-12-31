@@ -2,7 +2,7 @@ name: PrivateDesk Windows x64
 
 on:
   push:
-    branches: [privatedesk/windows-video, privatedesk/adaptive-display]
+    branches: [privatedesk/windows-video, privatedesk/adaptive-display, privatedesk/release-0.96]
   workflow_dispatch:
 
 permissions:

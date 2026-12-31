@@ -144,8 +144,11 @@ impl Lease {
                 modes::verify_extended(&self.name)?;
             }
         }
-        if scale > 0 && previous["dpi"] != scale {
+        if scale > 0 && (self.advanced || previous["dpi"] != scale) {
             let (before, _) = dpi::options(&self.name)?;
+            if before == scale {
+                return Ok(());
+            }
             self.restore_scale.get_or_insert(before);
             dpi::set(&self.name, scale)?;
         }

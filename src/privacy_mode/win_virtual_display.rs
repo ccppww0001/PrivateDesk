@@ -785,7 +785,9 @@ pub fn restore_reg_connectivity(plug_out_monitors: bool, force: bool) {
         return;
     }
     if plug_out_monitors {
-        let _ = virtual_display_manager::plug_out_monitor(-1, true, false);
+        if !vdd::available() {
+            let _ = virtual_display_manager::plug_out_monitor(-1, true, false);
+        }
         if let Err(err) = recover_added_display(&config_recovery_value) {
             log::error!("Failed to recover the privacy mode display: {err}");
         }

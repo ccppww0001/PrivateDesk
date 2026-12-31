@@ -157,8 +157,9 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     _lastScreen = screen;
     if (_busy && screen['action'] != _pending) return;
     final index = screen['index'];
-    if (_pending == 'open' &&
-        screen['action'] == 'open' &&
+    // 自定义模式可能重建设备，重新选择主机本次返回的显示器。
+    if ((_pending == 'open' || (_pending == 'configure' && screen['custom'] == true)) &&
+        screen['action'] == _pending &&
         screen['active'] == true &&
         screen['error'] == null &&
         index is int &&
@@ -166,6 +167,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
       unawaited(widget.onSelectDisplay(index));
     }
     _modeValue = "${screen['width']}x${screen['height']}@${screen['hz']}";
+    if (screen['active'] != true || screen['custom'] != true) _custom = false;
     if (!_custom) {
       _width.text = '${screen['width'] ?? ''}';
       _height.text = '${screen['height'] ?? ''}';

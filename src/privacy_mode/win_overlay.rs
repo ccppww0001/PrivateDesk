@@ -328,6 +328,12 @@ mod tests {
                 GetSystemMetrics(SM_CXVIRTUALSCREEN) / 2,
                 GetSystemMetrics(SM_CYVIRTUALSCREEN) / 2,
             );
+            // 只检查遮罩自身，排除捕获的窗口不会出现在远端截图中。
+            let right = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let bottom = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            let visible = (bottom - 45..bottom - 12).any(|y| {
+                (right - 200..right - 12).any(|x| GetPixel(dc, x, y) == 0xffffff)
+            });
             ReleaseDC(hwnd, dc);
             let mut affinity = 0;
             let protected = GetWindowDisplayAffinity(hwnd, &mut affinity);
@@ -335,7 +341,33 @@ mod tests {
             assert_ne!(protected, 0);
             assert_eq!(affinity, EXCLUDE_FROM_CAPTURE);
             assert_eq!(color, 0);
+            assert!(visible, "Missing right-bottom privacy hint");
         }
+    }
+
+    #[test]
+    #[ignore = "Only send keyboard input on the disposable Windows desktop"]
+    fn mode_one_covers_and_exits_with_local_ctrl_p() {
+        use crate::privacy_mode as privacy;
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        let key = privacy::PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE;
+        assert!(privacy::turn_on_privacy_sync(key, 55, None).unwrap().unwrap());
+        assert!(privacy::is_in_privacy_mode());
+        unsafe {
+            keybd_event(VK_LCONTROL as u8, 0, 0, 0);
+            thread::sleep(Duration::from_millis(120));
+            keybd_event(b'P', 0, 0, 0);
+            keybd_event(b'P', 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_LCONTROL as u8, 0, KEYEVENTF_KEYUP, 0);
+        }
+        for _ in 0..30 {
+            thread::sleep(Duration::from_millis(100));
+            if !privacy::is_in_privacy_mode() {
+                return;
+            }
+        }
+        privacy::clear();
+        panic!("Local Ctrl + P did not exit privacy mode");
     }
 
     #[test]

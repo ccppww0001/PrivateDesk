@@ -158,8 +158,10 @@ void main() {
         'hz': 100,
         'dpi': 100
       });
-      ack({...active, 'action': 'configure'});
+      ack({...active, 'action': 'configure', 'index': 2,
+        'width': 2222, 'height': 1334, 'hz': 100});
       await tester.pump(const Duration(milliseconds: 200));
+      expect(selected.last, 2);
       await click('Custom display mode');
       await click('Resolution and refresh rate');
       await click('1280 × 720 · 120 Hz');

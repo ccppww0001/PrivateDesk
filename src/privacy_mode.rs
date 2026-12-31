@@ -303,6 +303,9 @@ async fn turn_on_privacy_async(
     #[cfg(windows)] prepared_display: Option<u32>,
 ) -> Option<ResultType<bool>> {
     let (tx, rx) = oneshot::channel();
+    #[cfg(windows)]
+    let advanced = impl_key == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
+        && crate::virtual_display_manager::vdd::available();
     std::thread::spawn(move || {
         let res = turn_on_privacy_sync(
             &impl_key,
@@ -312,11 +315,9 @@ async fn turn_on_privacy_async(
         );
         let _ = tx.send(res);
     });
-    // Wait at most 7.5 seconds for the result.
-    // Because it may take a long time to turn on the privacy mode with amyuni idd.
-    // Some laptops may take time to plug in a virtual display.
+    // 专用设备在隐私模式的工作线程中启用，需要等待 Windows 重新枚举。
     #[cfg(windows)]
-    let timeout = if crate::virtual_display_manager::vdd::available() { 35000 } else { 7500 };
+    let timeout = if advanced { 35000 } else { 7500 };
     #[cfg(not(windows))]
     let timeout = 7500;
     match hbb_common::timeout(timeout, rx).await {

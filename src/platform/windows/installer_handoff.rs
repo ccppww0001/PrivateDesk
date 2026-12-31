@@ -147,6 +147,7 @@ pub(super) fn run_cmds(cmds: impl Into<InstallCommands>, show: bool, tip: &str) 
 
 fn elevated_install_failure_reason(exit_code: u32) -> &'static str {
     match exit_code {
+        96 => "Virtual display driver setup failed. Check the Windows publisher prompt and existing virtual display drivers.",
         BATCH_CODE_PAGE_FAILURE_EXIT_CODE => "failed to set the installer code page",
         BATCH_SHORTCUT_COPY_FAILURE_EXIT_CODE => "failed to copy a prepared shortcut",
         _ => "installer command failed",

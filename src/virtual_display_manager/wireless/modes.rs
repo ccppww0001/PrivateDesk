@@ -15,10 +15,7 @@ use winapi::um::{
 };
 
 fn wide_name(name: &str) -> ResultType<Vec<u16>> {
-    if name.is_empty()
-        || name.contains('\0')
-        || !(super::super::amyuni_idd::is_my_display(name) || super::vdd::is_display(name))
-    {
+    if name.is_empty() || name.contains('\0') || !super::vdd::is_display(name) {
         bail!("Display is not an active virtual display");
     }
     Ok(name.encode_utf16().chain(Some(0)).collect())

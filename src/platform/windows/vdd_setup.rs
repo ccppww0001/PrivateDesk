@@ -30,28 +30,15 @@ fn stage(cmd: &mut InstallCommands, name: &str, file: ProtectedInstallFile) -> R
 }
 
 pub(super) fn append(cmd: &mut InstallCommands, remove: bool) -> ResultType<()> {
-    let installed = Path::new(r"C:\Program Files\PrivateDeskVdd\device.txt").is_file();
-    if installed != remove {
+    let root = Path::new(r"C:\Program Files\PrivateDeskVdd");
+    if remove && !root.join("device.txt").is_file() && !root.join("swd.ready").is_file() {
         return Ok(());
     }
-    let scripts: &[(&str, &[u8])] = &[
-        (
-            "install.ps1",
-            include_bytes!("../../../res/vdd/install.ps1"),
-        ),
-        (
-            "control.ps1",
-            include_bytes!("../../../res/vdd/control.ps1"),
-        ),
-        (
-            "DisplaySetup.cs",
-            include_bytes!("../../../res/vdd/DisplaySetup.cs"),
-        ),
-    ];
-    for &(name, bytes) in scripts {
-        let file = ProtectedInstallFile::new(&directory::path()?.with_extension("tmp"), bytes)?;
-        stage(cmd, name, file)?;
-    }
+    let script = ProtectedInstallFile::new(
+        &directory::path()?.with_extension("tmp"),
+        include_bytes!("../../../res/vdd/install.ps1"),
+    )?;
+    stage(cmd, "install.ps1", script)?;
     if !remove {
         let zip = std::env::current_exe()?.with_file_name("vdd").join(ARCHIVE);
         stage(
@@ -64,7 +51,7 @@ pub(super) fn append(cmd: &mut InstallCommands, remove: bool) -> ResultType<()> 
     let ps = path_for_cmd_environment(&ps)?;
     let arg = if remove { " -Remove" } else { "" };
     cmd.script.push_str(&format!(
-        "\r\n\"{ps}\" -NoProfile -NonInteractive -File \"%RUSTDESK_OUTPUT_DIR%\\install.ps1\"{arg}\r\n"
+        "\r\n\"{ps}\" -NoProfile -NonInteractive -File \"%RUSTDESK_OUTPUT_DIR%\\install.ps1\"{arg}\r\nif errorlevel 1 exit /b 96\r\n"
     ));
     Ok(())
 }

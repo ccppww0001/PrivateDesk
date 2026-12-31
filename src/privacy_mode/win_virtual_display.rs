@@ -188,7 +188,7 @@ pub struct PrivacyModeImpl {
     displays: Vec<Display>,
     virtual_displays: Vec<Display>,
     virtual_displays_added: Vec<u32>,
-    owns_vdd: bool,
+    vdd_device: Option<vdd::Device>,
 }
 
 struct TurnOnGuard<'a> {
@@ -228,7 +228,7 @@ impl PrivacyModeImpl {
             displays: Vec::new(),
             virtual_displays: Vec::new(),
             virtual_displays_added: Vec::new(),
-            owns_vdd: false,
+            vdd_device: None,
         }
     }
 
@@ -553,9 +553,8 @@ impl PrivacyModeImpl {
         self.displays.clear();
         self.virtual_displays.clear();
         let is_virtual_display_added = self.virtual_displays_added.len() > 0;
-        if self.owns_vdd {
-            allow_err!(vdd::disable());
-            self.owns_vdd = false;
+        if let Some(device) = self.vdd_device.take() {
+            allow_err!(device.close());
         } else if vdd::available() {
             return;
         } else if is_virtual_display_added {
@@ -644,8 +643,8 @@ impl PrivacyMode for PrivacyModeImpl {
             if !guard.virtual_displays.is_empty() || virtual_display_manager::wireless::active() {
                 bail!("Another virtual display is already active.");
             }
-            let name = vdd::enable((width as u32, height as u32, 60))?;
-            guard.owns_vdd = true;
+            let (device, name) = vdd::Device::open((width as u32, height as u32, 60))?;
+            guard.vdd_device = Some(device);
             guard.set_displays();
             if guard.virtual_displays.len() != 1 || guard.displays.is_empty()
                 || decode_display_name(&guard.virtual_displays[0].name)? != name {
@@ -677,7 +676,7 @@ impl PrivacyMode for PrivacyModeImpl {
             && guard.virtual_displays.len() == 1)
             .then_some(primary_display_name.as_str());
         let mut reg_recovery = display_recovery_value(registry, added_display)?;
-        if guard.owns_vdd {
+        if guard.vdd_device.is_some() {
             reg_recovery["privatedesk_vdd"] = true.into();
         }
         if !reg_recovery.is_null() {
@@ -763,8 +762,9 @@ fn recover_added_display(value: &str) -> ResultType<()> {
         return Ok(());
     }
     let mut fields: serde_json::Map<_, _> = serde_json::from_str(value)?;
-    if fields.get("privatedesk_vdd").and_then(|v| v.as_bool()) == Some(true) && vdd::available() {
-        return vdd::disable();
+    if fields.get("privatedesk_vdd").and_then(|v| v.as_bool()) == Some(true) {
+        // 软件设备随旧进程释放，恢复时不能操作其他会话的新设备。
+        return Ok(());
     }
     let display: Option<String> =
         serde_json::from_value(fields.remove(ADDED_DISPLAY).unwrap_or_default())?;

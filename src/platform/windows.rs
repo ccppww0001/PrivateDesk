@@ -546,6 +546,38 @@ fn fix_cursor_mask(
 }
 
 define_windows_service!(ffi_service_main, service_main);
+define_windows_service!(ffi_import_main, import_main);
+
+// 安装批处理用临时系统服务导入配置。未向服务管理器登记会产生 7000/7009 错误。
+pub(crate) fn dispatch_config_import() -> bool {
+    is_root() && windows_service::service_dispatcher::start(crate::get_app_name(), ffi_import_main).is_ok()
+}
+
+fn import_main(_arguments: Vec<OsString>) {
+    let result = (|| -> ResultType<()> {
+        let handle = service_control_handler::register(crate::get_app_name(), |_| {
+            ServiceControlHandlerResult::NoError
+        })?;
+        let status = |current_state| ServiceStatus {
+            service_type: SERVICE_TYPE,
+            current_state,
+            controls_accepted: ServiceControlAccept::empty(),
+            exit_code: ServiceExitCode::Win32(0),
+            checkpoint: 0,
+            wait_hint: Duration::default(),
+            process_id: None,
+        };
+        if let Some(path) = std::env::args().nth(2) {
+            crate::core_main::import_config(&path);
+        }
+        handle.set_service_status(status(ServiceState::Running))?;
+        handle.set_service_status(status(ServiceState::Stopped))?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        log::error!("Configuration import service failed: {e}");
+    }
+}
 
 fn service_main(arguments: Vec<OsString>) {
     if let Err(e) = run_service(arguments) {
@@ -4149,9 +4181,6 @@ fn service_control_command(operation: &str, exe: &str, installed_now: bool) -> R
 }
 
 fn get_import_config(exe: &str) -> String {
-    // --import-config does not register a service dispatcher, so SCM can report
-    // a start failure even when import runs. Preserve this legacy contract for
-    // older installed executables.
     if config::is_outgoing_only() {
         return "".to_string();
     }

@@ -1,5 +1,5 @@
 //! 无线副屏只接管本连接新建的唯一一块虚拟显示器。
-use super::{amyuni_idd, vdd, windows, AMYUNI_IDD_DEVICE_STRING};
+use super::{amyuni_idd, vdd};
 use hbb_common::{bail, log, ResultType};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod dpi;
 mod modes;
 
-// 驱动只提供“移除一块屏幕”，没有按设备名拔出的接口。
+// 驱动共用显示模式配置，只允许一个无线副屏会话。
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn active() -> bool {
@@ -16,30 +16,8 @@ pub(crate) fn active() -> bool {
 
 pub(crate) struct Lease {
     name: String,
-    advanced: bool,
+    device: Option<vdd::Device>,
     restore_scale: Option<u32>,
-}
-
-// 只在驱动枚举的真实组合中匹配，优先宽高比、像素尺寸，最后选择最接近的刷新率。
-fn select_mode((w, h, hz): (u32, u32, u32), modes: &Value) -> (u32, u32, u32) {
-    if w == 0 || h == 0 {
-        return (1920, 1080, 0);
-    }
-    let available: Vec<(u32, u32, u32)> = serde_json::from_value(modes.clone()).unwrap_or_default();
-    available
-        .into_iter()
-        .filter(|&(x, y, _)| x > 0 && y > 0)
-        .min_by_key(|&(x, y, r)| {
-            let ratio =
-                ((x as f64 * h as f64 / (y as f64 * w as f64)).ln().abs() * 1000.).round() as u64;
-            (
-                ratio,
-                u64::from(x.abs_diff(w)) + u64::from(y.abs_diff(h)),
-                r.abs_diff(hz),
-                r > hz,
-            )
-        })
-        .unwrap_or((1920, 1080, 0))
 }
 
 impl Lease {
@@ -52,40 +30,31 @@ impl Lease {
         }
         let mut lease = Self {
             name: String::new(),
-            advanced: vdd::available(),
+            device: None,
             restore_scale: None,
         };
         if crate::privacy_mode::is_in_privacy_mode() || amyuni_idd::get_monitor_count() != 0 {
             bail!("Exit privacy mode and disconnect existing virtual displays first.");
         }
-        if lease.advanced {
-            let (w, h, hz) = target;
-            let mode = if w == 0 || h == 0 {
-                (1920, 1080, 60)
-            } else {
-                (w, h, if hz == 0 { 60 } else { hz })
-            };
-            lease.name = vdd::enable(mode)?;
-            lease.apply_custom(mode)?;
-            return Ok(lease);
-        }
-        // 复用已签名驱动的安装和首帧稳定检查，不执行隐私模式的主屏切换和物理屏禁用。
-        if amyuni_idd::prepare_privacy_monitor(|| false)?.is_none() {
-            bail!("Another virtual display is already attached.");
-        }
-        let names = windows::get_device_names(Some(AMYUNI_IDD_DEVICE_STRING));
-        let [device] = names.as_slice() else {
-            bail!("Cannot identify a single new wireless display.");
+        let (w, h, hz) = target;
+        let mode = if w == 0 && h == 0 {
+            (1920, 1080, 60)
+        } else {
+            (w, h, if hz == 0 { 60 } else { hz })
         };
-        lease.name = device.trim_end_matches('\0').to_owned();
-        modes::verify_extended(&lease.name)?;
-        let current = modes::describe(&lease.name)?;
-        let (w, h, hz) = select_mode(target, &current["modes"]);
-        if current["width"] != w || current["height"] != h || (hz != 0 && current["hz"] != hz) {
-            modes::apply(&lease.name, w, h, hz)?;
-        }
-        modes::verify_extended(&lease.name)?;
+        lease.attach(mode)?;
         Ok(lease)
+    }
+
+    fn attach(&mut self, mode: (u32, u32, u32)) -> ResultType<()> {
+        let (device, name) = vdd::Device::open(mode)?;
+        self.device = Some(device);
+        self.name = name;
+        if let Err(error) = self.apply_custom(mode) {
+            self.detach()?;
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn apply_custom(&self, (w, h, hz): (u32, u32, u32)) -> ResultType<()> {
@@ -110,7 +79,6 @@ impl Lease {
         modes::verify_extended(&self.name)?;
         let mut data = modes::describe(&self.name)?;
         let (current, choices) = dpi::options(&self.name).unwrap_or_default();
-        data["custom"] = json!(self.advanced);
         data["dpi"] = json!(current);
         data["scales"] = json!(choices);
         Ok(data)
@@ -125,26 +93,22 @@ impl Lease {
     ) -> ResultType<()> {
         let previous = self.describe()?;
         if previous["width"] != width || previous["height"] != height || previous["hz"] != hz {
-            if self.advanced {
-                let mode = (width, height, hz);
-                if !vdd::valid(mode) {
-                    bail!("Invalid display mode.");
-                }
-                // 新模式需要重新枚举驱动，不能复用之前的 DISPLAY 编号。
-                if !previous["modes"]
-                    .as_array()
-                    .is_some_and(|all| all.contains(&json!(mode)))
-                {
-                    self.detach()?;
-                    self.name = vdd::enable(mode)?;
-                }
+            let mode = (width, height, hz);
+            if !vdd::valid(mode) {
+                bail!("Invalid display mode.");
+            }
+            if previous["modes"]
+                .as_array()
+                .is_some_and(|all| all.contains(&json!(mode)))
+            {
                 self.apply_custom(mode)?;
             } else {
-                modes::apply(&self.name, width, height, hz)?;
-                modes::verify_extended(&self.name)?;
+                // 释放旧设备后按新参数创建，显示器编号有可能变化。
+                self.detach()?;
+                self.attach(mode)?;
             }
         }
-        if scale > 0 && (self.advanced || previous["dpi"] != scale) {
+        if scale > 0 {
             let (before, _) = dpi::options(&self.name)?;
             if before == scale {
                 return Ok(());
@@ -156,33 +120,17 @@ impl Lease {
     }
 
     pub(crate) fn detach(&mut self) -> ResultType<()> {
-        if self.advanced && !self.name.is_empty() {
-            if vdd::is_display(&self.name) {
-                modes::verify_extended(&self.name)?;
-                if let Some(scale) = self.restore_scale.take() {
+        if let Some(device) = self.device.take() {
+            if let Some(scale) = self.restore_scale.take() {
+                if vdd::is_display(&self.name) {
                     if let Err(e) = dpi::set(&self.name, scale) {
                         log::warn!("Display scaling restore: {}", e);
                     }
                 }
             }
-            vdd::disable()?;
             self.name.clear();
-            return Ok(());
+            device.close()?;
         }
-        if self.name.is_empty() || !amyuni_idd::is_my_display(&self.name) {
-            self.name.clear();
-            return Ok(());
-        }
-        if windows::get_device_names(None).len() < 2 || amyuni_idd::get_monitor_count() != 1 {
-            bail!("The wireless display cannot be removed safely after a topology change.");
-        }
-        if let Some(scale) = self.restore_scale.take() {
-            if let Err(e) = dpi::set(&self.name, scale) {
-                log::warn!("Could not restore wireless display scaling: {}", e);
-            }
-        }
-        amyuni_idd::recover_privacy_monitor(&self.name)?;
-        self.name.clear();
         Ok(())
     }
 }
@@ -200,55 +148,46 @@ impl Drop for Lease {
 mod tests {
     use super::*;
 
-    #[test]
-    fn wireless_screen_matches_aspect_size_and_real_refresh() {
-        let list = json!([
-            [1920, 1080, 60],
-            [1920, 1200, 60],
-            [2560, 1600, 120],
-            [2560, 1600, 60]
-        ]);
-        assert_eq!(select_mode((2560, 1600, 120), &list), (2560, 1600, 120));
-        assert_eq!(select_mode((2000, 1250, 90), &list), (1920, 1200, 60));
-        assert_eq!(select_mode((0, 0, 0), &list), (1920, 1080, 0));
-    }
+    use super::super::windows;
 
     #[test]
-    #[ignore = "Installs the signed Amyuni driver on a disposable Windows runner"]
+    #[ignore = "Creates a software display on a disposable Windows runner"]
     fn extend_then_restore() -> ResultType<()> {
         if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
             bail!("Requires a disposable hosted runner");
         }
         let before = windows::get_device_names(None);
         assert!(!before.is_empty());
-        assert_eq!(amyuni_idd::get_monitor_count(), 0);
-        let mut lease = Lease::open((0, 0, 0))?;
-        assert!(Lease::open((0, 0, 0)).is_err());
-        let during = windows::get_device_names(None);
-        assert_eq!(during.len(), before.len() + 1);
-        assert!(before.iter().all(|name| during.contains(name)));
-        let info = lease.describe()?;
-        assert_eq!(info["width"], 1920);
-        assert_eq!(info["height"], 1080);
-        assert!(lease.configure(1, 1, 1, 0).is_err());
-        if lease.advanced {
-            assert_eq!(info["custom"], true);
-            lease.configure(2222, 1334, 100, 0)?;
-            let now = lease.describe()?;
-            assert_eq!(now["width"], 2222);
-            assert_eq!(now["hz"], 100);
-        }
-        lease.configure(1600, 900, if lease.advanced { 60 } else { 0 }, 0)?;
-        let info = lease.describe()?;
-        assert_eq!(info["width"], 1600);
-        assert_eq!(info["height"], 900);
-        println!(
-            "Extended desktop verified. Mode count {}, scale count {}",
-            info["modes"].as_array().map_or(0, Vec::len),
-            info["scales"].as_array().map_or(0, Vec::len)
+        assert_eq!(
+            vdd::available(),
+            std::env::var_os("PD_EXPECT_SWD").is_some()
         );
+        if !vdd::available() {
+            // 驱动缺失时不再悄悄创建固定 60 Hz 的兼容屏。
+            assert!(Lease::open((2560, 1600, 120)).is_err());
+            assert_eq!(windows::get_device_names(None), before);
+            return Ok(());
+        }
+        let mut lease = Lease::open((2560, 1600, 120))?;
+        assert!(Lease::open((0, 0, 0)).is_err());
+        assert!(lease.configure(1, 1, 1, 0).is_err());
+        for (w, h, hz) in [
+            (2560, 1600, 120),
+            (2222, 1334, 100),
+            (1080, 2400, 144),
+            (1920, 1080, 240),
+        ] {
+            lease.configure(w, h, hz, 0)?;
+            let info = lease.describe()?;
+            assert_eq!(info["width"], w);
+            assert_eq!(info["height"], h);
+            assert_eq!(info["hz"], hz);
+            let during = windows::get_device_names(None);
+            assert_eq!(during.len(), before.len() + 1);
+            assert!(before.iter().all(|name| during.contains(name)));
+            println!("Windows applied {w}x{h} @ {hz} Hz");
+        }
         drop(lease);
-        assert_eq!(amyuni_idd::get_monitor_count(), 0);
         assert_eq!(windows::get_device_names(None), before);
         Ok(())
     }

@@ -424,6 +424,10 @@ pub fn core_main() -> Option<CoreMainAction> {
             return None;
         } else if args[0] == "--import-config" {
             if args.len() == 2 {
+                #[cfg(windows)]
+                if crate::platform::windows::dispatch_config_import() {
+                    return None;
+                }
                 let filepath;
                 let path = std::path::Path::new(&args[1]);
                 if !path.is_absolute() {
@@ -742,7 +746,7 @@ pub fn core_main() -> Option<CoreMainAction> {
     return Some(CoreMainAction::StartUi(args));
 }
 
-fn import_config(path: &str) {
+pub(crate) fn import_config(path: &str) {
     use hbb_common::{config::*, get_exe_time, get_modified_time};
     let path2 = path.replace(".toml", "2.toml");
     let path2 = std::path::Path::new(&path2);

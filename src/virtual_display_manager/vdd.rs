@@ -1,12 +1,22 @@
-//! 高级虚拟显示驱动的受限调用入口。
+//! 每个会话持有自己的软件设备。进程退出时 Windows 自动撤掉屏幕，不停用正在使用的适配器。
+use ::windows::{
+    core::{w, HRESULT, PCWSTR},
+    Win32::Devices::Enumeration::Pnp::{
+        SWDeviceCapabilitiesDriverRequired, SWDeviceCapabilitiesRemovable,
+        SWDeviceCapabilitiesSilentInstall, SwDeviceClose, SwDeviceCreate, HSWDEVICE,
+        SW_DEVICE_CREATE_INFO,
+    },
+};
 use hbb_common::{bail, ResultType};
 use std::{
-    os::windows::process::CommandExt,
-    path::PathBuf,
-    process::{Command, Stdio},
+    ffi::c_void,
+    fs,
+    path::Path,
+    sync::atomic::{AtomicI32, Ordering},
     thread,
     time::{Duration, Instant},
 };
+use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
 
 pub(crate) const DEVICE: &str = "Virtual Display Driver\0";
 const ROOT: &str = r"C:\Program Files\PrivateDeskVdd";
@@ -19,48 +29,13 @@ pub(crate) fn valid((w, h, hz): (u32, u32, u32)) -> bool {
 }
 
 pub(crate) fn available() -> bool {
-    PathBuf::from(ROOT).join("device.txt").is_file()
-        && PathBuf::from(ROOT).join("control.ps1").is_file()
-}
-
-fn run(action: &str, target: Option<(u32, u32, u32)>) -> ResultType<()> {
-    if !available() {
-        bail!("Advanced virtual display driver is not installed.");
-    }
-    let mut cmd = Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
-    cmd.creation_flags(0x08000000)
-        .args(["-NoProfile", "-NonInteractive", "-File"])
-        .arg(PathBuf::from(ROOT).join("control.ps1"))
-        .args(["-Action", action])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Some((w, h, hz)) = target {
-        cmd.args([
-            "-Width",
-            &w.to_string(),
-            "-Height",
-            &h.to_string(),
-            "-Hz",
-            &hz.to_string(),
-        ]);
-    }
-    let mut child = cmd.spawn()?;
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                bail!("Virtual display driver operation failed: {status}");
-            }
-            return Ok(());
-        }
-        if start.elapsed() >= Duration::from_secs(8) {
-            child.kill()?;
-            let _ = child.wait();
-            bail!("Virtual display driver operation timed out.");
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
+    let root = Path::new(ROOT);
+    root.join("swd.ready").is_file()
+        && root.join("defaults.xml").is_file()
+        && RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\MikeTheTech\VirtualDisplayDriver")
+            .and_then(|key| key.get_value::<String, _>("VDDPATH"))
+            .is_ok_and(|path| path.eq_ignore_ascii_case(ROOT))
 }
 
 pub(crate) fn is_display(name: &str) -> bool {
@@ -72,41 +47,106 @@ pub(crate) fn is_display(name: &str) -> bool {
         })
 }
 
-pub(crate) fn enable(target: (u32, u32, u32)) -> ResultType<String> {
-    if !valid(target) {
-        bail!("Unsupported virtual display dimensions or refresh rate.");
+// 回调可能早于 SwDeviceCreate 返回。上下文在堆上的地址不变，SwDeviceClose 返回后才释放。
+unsafe extern "system" fn created(
+    _: HSWDEVICE,
+    result: HRESULT,
+    context: *const c_void,
+    _: PCWSTR,
+) {
+    if let Some(status) = (context as *const AtomicI32).as_ref() {
+        status.store(result.0, Ordering::Release);
     }
-    let previous = super::windows::get_device_names(Some(DEVICE));
-    if !previous.is_empty() {
-        bail!("A virtual display from this driver is already active.");
-    }
-    run("Enable", Some(target))?;
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(8) {
-        let names = super::windows::get_device_names(Some(DEVICE));
-        if let [name] = names.as_slice() {
-            return Ok(name.trim_end_matches('\0').to_owned());
-        }
-        if names.len() > 1 {
-            bail!("Cannot identify a unique virtual display.");
-        }
-        thread::sleep(Duration::from_millis(250));
-    }
-    if let Err(e) = disable() {
-        hbb_common::log::warn!("Virtual display cleanup failed: {e}");
-    }
-    bail!("Virtual display did not become active.")
 }
 
-pub(crate) fn disable() -> ResultType<()> {
-    run("Disable", None)?;
-    for _ in 0..20 {
-        if super::windows::get_device_names(Some(DEVICE)).is_empty() {
-            return Ok(());
+pub(crate) struct Device {
+    handle: usize,
+    status: Box<AtomicI32>,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        unsafe {
+            SwDeviceClose(HSWDEVICE(self.handle as _));
         }
-        thread::sleep(Duration::from_millis(150));
     }
-    bail!("Virtual display is still active.");
+}
+
+impl Device {
+    pub(crate) fn open((w, h, hz): (u32, u32, u32)) -> ResultType<(Self, String)> {
+        if !available() {
+            bail!("Advanced display driver is not ready. Reinstall PrivateDesk with the display driver selected.");
+        }
+        if !valid((w, h, hz)) {
+            bail!("Unsupported virtual display dimensions or refresh rate.");
+        }
+        if !super::windows::get_device_names(Some(DEVICE)).is_empty() {
+            bail!("Another virtual display from this driver is already active.");
+        }
+        let root = Path::new(ROOT);
+        let defaults = fs::read_to_string(root.join("defaults.xml"))?;
+        let Some((before, after)) = defaults.split_once("</resolutions>") else {
+            bail!("Invalid driver configuration");
+        };
+        // 每次从经过校验的默认模板生成，避免长时间使用后积累过期模式。
+        let xml=format!("{before}<resolution><width>{w}</width><height>{h}</height><refresh_rate>{hz}</refresh_rate></resolution></resolutions>{after}");
+        fs::write(root.join("vdd_settings.xml"), xml)?;
+        let info = SW_DEVICE_CREATE_INFO {
+            cbSize: std::mem::size_of::<SW_DEVICE_CREATE_INFO>() as _,
+            pszInstanceId: w!("Display"),
+            pszzHardwareIds: w!("MttVDD\0"),
+            pszDeviceDescription: w!("PrivateDesk"),
+            CapabilityFlags: (SWDeviceCapabilitiesRemovable.0
+                | SWDeviceCapabilitiesSilentInstall.0
+                | SWDeviceCapabilitiesDriverRequired.0) as u32,
+            ..Default::default()
+        };
+        let status = Box::new(AtomicI32::new(i32::MIN));
+        let handle = unsafe {
+            SwDeviceCreate(
+                w!("PrivateDesk"),
+                w!("HTREE\\ROOT\\0"),
+                &info,
+                None,
+                Some(created),
+                Some((&*status as *const AtomicI32).cast()),
+            )?
+        };
+        let device = Self {
+            handle: handle.0 as usize,
+            status,
+        };
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(12) {
+            let result = device.status.load(Ordering::Acquire);
+            if result != i32::MIN {
+                if result < 0 {
+                    bail!("Windows could not create the display (0x{:08X}).", result);
+                }
+                let names = super::windows::get_device_names(Some(DEVICE));
+                if let [name] = names.as_slice() {
+                    return Ok((device, name.trim_end_matches('\0').to_owned()));
+                }
+                if names.len() > 1 {
+                    bail!("Cannot identify a unique virtual display.");
+                }
+            }
+            thread::sleep(Duration::from_millis(150));
+        }
+        bail!("Windows did not activate the virtual monitor. Check the display driver on the host.")
+    }
+
+    pub(crate) fn close(self) -> ResultType<()> {
+        drop(self);
+        // PnP 异步移除旧输出，等名称消失后才允许下一次枚举。
+        for _ in 0..40 {
+            if super::windows::get_device_names(Some(DEVICE)).is_empty() {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        bail!("Windows is still releasing the previous display.")
+    }
 }
 
 #[cfg(test)]

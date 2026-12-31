@@ -94,6 +94,7 @@ fn snapshot(
     state["primary"] = json!(primary);
     state["action"] = json!(action);
     state["fit"] = json!(true);
+    state["custom"] = json!(virtual_display_manager::vdd::available());
     if let Some(reason) = error {
         state["error"] = Value::String(reason);
     }

@@ -168,7 +168,12 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     }
     _modeValue = "${screen['width']}x${screen['height']}@${screen['hz']}";
     if (screen['active'] != true || screen['custom'] != true) _custom = false;
-    if (!_custom) {
+    if (screen['active'] != true && screen['custom'] == true) {
+      final local = _local;
+      _width.text = '${local.width}';
+      _height.text = '${local.height}';
+      _hz.text = '${local.hz > 0 ? local.hz : 60}';
+    } else if (!_custom) {
       _width.text = '${screen['width'] ?? ''}';
       _height.text = '${screen['height'] ?? ''}';
       _hz.text = '${screen['hz'] ?? ''}';
@@ -198,8 +203,10 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     if (_busy) return;
     if ((action == 'open' || action == 'configure') && !_canCreate) return;
     final payload = <String, dynamic>{'action': action};
-    if (action == 'open' && _screen['fit'] == true) {
-      final local = _local;
+    if (action == 'open' &&
+        (_screen['fit'] == true || _screen['custom'] == true)) {
+      final local = _screen['custom'] == true && _custom ? _customMode : _local;
+      if (local == null) return;
       payload.addAll(
           {'width': local.width, 'height': local.height, 'hz': local.hz});
     }
@@ -301,8 +308,12 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
               if (_busy) const LinearProgressIndicator(),
               Text(
                   "${_chinese ? '本机屏幕' : 'Local display'}  ${local.width} × ${local.height}${local.hz > 0 ? ' · ${local.hz} Hz' : ''}"),
-              if (!active && !_busy)
-                Text(screen['fit'] == true
+              if (!active && !_busy && screen['custom'] != false)
+                Text(screen['custom'] == true
+                    ? (_chinese
+                        ? '默认使用本机屏幕参数，也可以自定义分辨率和刷新率。'
+                        : 'Use this display or choose a custom resolution and refresh rate.')
+                    : screen['fit'] == true
                     ? (_chinese
                         ? '优先匹配本机屏幕，驱动不支持时选用最接近的可用模式。'
                         : 'Use the closest mode the driver supports.')
@@ -312,7 +323,11 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
               if (active && index >= 0)
                 Text(
                     "${_chinese ? '副屏' : 'Display'} ${index + 1}  ${screen['width']} × ${screen['height']} · ${screen['hz']} Hz"),
-              if (active && screen['custom'] == true) ...[
+              if (!active && screen['custom'] == false)
+                Text(_chinese
+                    ? '高级驱动未就绪，请在被控端重新安装并勾选驱动。'
+                    : 'The advanced driver is unavailable. Reinstall on the host and select the driver.'),
+              if (screen['custom'] == true) ...[
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(_chinese ? '自定义显示参数' : 'Custom display mode'),
@@ -401,7 +416,10 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
                 ),
                 if (!active)
                   ElevatedButton(
-                    onPressed: appEnabled ? () => _send('open') : null,
+                    onPressed: appEnabled && screen['custom'] != false &&
+                            (!_custom || _customMode != null)
+                        ? () => _send('open')
+                        : null,
                     child: Text(_chinese ? '创建副屏' : 'Extend desktop'),
                   )
                 else ...[

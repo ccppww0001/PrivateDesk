@@ -116,19 +116,29 @@ void main() {
       await click('Wireless display');
       expect(menuClosed, isTrue);
       expect(binding.requests.last['action'], 'status');
-      ack(inactive);
+      ack({...inactive, 'custom': false});
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.textContaining('advanced driver is unavailable'), findsOneWidget);
+      expect(tester.widget<ElevatedButton>(
+          find.widgetWithText(ElevatedButton, 'Extend desktop')).onPressed, isNull);
+      ack({...inactive, 'custom': true});
+      await tester.pump(const Duration(milliseconds: 200));
+      await click('Custom display mode');
+      await click('Use local display settings');
+      await tester.enterText(find.widgetWithText(TextField, 'Width'), '2222');
+      await tester.enterText(find.widgetWithText(TextField, 'Height'), '1334');
+      await tester.enterText(find.widgetWithText(TextField, 'Refresh rate'), '100');
       await tester.pump(const Duration(milliseconds: 200));
       await click('Extend desktop');
       expect(binding.requests.last, {
         'action': 'open',
-        'width': panel.width.toInt(),
-        'height': panel.height.toInt(),
-        'hz': 120
+        'width': 2222,
+        'height': 1334,
+        'hz': 100
       });
       ack(active);
       await tester.pump(const Duration(milliseconds: 200));
       expect(selected, [1]);
-      await click('Custom display mode');
       await click('Use local display settings');
       await click('Apply');
       expect(binding.requests.last, {

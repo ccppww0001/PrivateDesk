@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 param([switch]$Remove)
 $ErrorActionPreference='Stop'
 $root='C:\Program Files\PrivateDeskVdd'

@@ -1124,7 +1124,7 @@ class _ImagePaintState extends State<ImagePaint> {
 
     bool isViewOriginal() => c.viewStyle.style == kRemoteViewStyleOriginal;
 
-    final cursorMode = Provider.of<FfiModel>(context);
+    final cursorMode = Provider.of<FfiModel?>(context);
     mouseRegion({child}) => Obx(() {
           double getCursorScale() {
             var c = Provider.of<CanvasModel>(context);
@@ -1137,14 +1137,14 @@ class _ImagePaintState extends State<ImagePaint> {
 
           return MouseRegion(
               cursor: cursorOverImage.isTrue
-                  ? c.cursorEmbedded || cursorMode.wirelessCursor
+                  ? c.cursorEmbedded || cursorMode?.wirelessCursor == true
                       ? SystemMouseCursors.none
                       // Hide cursor when relative mouse mode is active
                       : widget.ffi.inputModel.relativeMouseMode.value
                           ? SystemMouseCursors.none
                           : keyboardEnabled.isTrue
                               ? (() {
-                                  if (!cursorMode.privateCursor && remoteCursorMoved.isTrue) {
+                                  if (cursorMode?.privateCursor != true && remoteCursorMoved.isTrue) {
                                     _lastRemoteCursorMoved = true;
                                     return SystemMouseCursors.none;
                                   } else {

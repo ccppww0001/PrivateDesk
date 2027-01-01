@@ -461,7 +461,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     final local = _local;
     final screen = _screen;
     final viewport = MediaQuery.sizeOf(context);
-    final wide = viewport.width >= 720 && viewport.width > viewport.height;
+    final wide = viewport.width >= 680 && viewport.width > viewport.height;
     // 新建的临时模式可能先于预设列表返回。仅修改缩放时必须保留实际分辨率。
     final modes = WirelessDisplayMode.parse([
       [screen['width'], screen['height'], screen['hz']],
@@ -642,7 +642,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             child: SizedBox(
-                width: wide ? 788 : 438,
+                width: wide ? 656 : 388,
                 child: LayoutBuilder(builder: (context, bounds) {
                   final compact = bounds.maxHeight < 270 ||
                       bounds.maxWidth < 300 ||
@@ -692,7 +692,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
                                         padding: const EdgeInsets.only(top: 8),
                                         child: summary,
                                       )),
-                                  const SizedBox(width: 24),
+                                  const SizedBox(width: 16),
                                 ],
                                 Expanded(
                                     flex: 6,

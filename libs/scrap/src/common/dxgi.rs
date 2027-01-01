@@ -27,6 +27,16 @@ impl Capturer {
         })
     }
 
+    /// 虚拟主屏切换后直接使用 GDI，避免先创建再丢弃桌面复制对象。
+    pub fn new_gdi(display: Display) -> io::Result<Capturer> {
+        let target = dxgi::Displays::get_from_gdi()
+            .into_iter()
+            .find(|d| d.name() == display.0.name()
+                && d.width() == display.0.width() && d.height() == display.0.height())
+            .ok_or(NotFound)?;
+        Self::new(Display(target))
+    }
+
     pub fn cancel_gdi(&mut self) {
         self.inner.cancel_gdi()
     }

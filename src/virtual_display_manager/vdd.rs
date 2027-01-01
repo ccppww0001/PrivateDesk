@@ -73,7 +73,15 @@ impl Drop for Device {
 }
 
 impl Device {
-    pub(crate) fn open((w, h, hz): (u32, u32, u32)) -> ResultType<(Self, String)> {
+    pub(crate) fn open(mode: (u32, u32, u32)) -> ResultType<(Self, String)> {
+        Self::create(mode, false)
+    }
+
+    pub(crate) fn open_privacy(w: u32, h: u32) -> ResultType<(Self, String)> {
+        Self::create((w, h, 60), true)
+    }
+
+    fn create((w, h, hz): (u32, u32, u32), privacy: bool) -> ResultType<(Self, String)> {
         if !available() {
             bail!("Advanced display driver is not ready. Reinstall PrivateDesk with the display driver selected.");
         }
@@ -89,11 +97,28 @@ impl Device {
             bail!("Invalid driver configuration");
         };
         // 每次从经过校验的默认模板生成，避免长时间使用后积累过期模式。
-        let xml=format!("{before}<resolution><width>{w}</width><height>{h}</height><refresh_rate>{hz}</refresh_rate></resolution></resolutions>{after}");
+        let requested = format!("<resolution><width>{w}</width><height>{h}</height><refresh_rate>{hz}</refresh_rate></resolution>");
+        let xml = if privacy {
+            // 隐私桌面和扩展屏使用不同的设备身份与显示模式。独占输出优先稳定的 D3D11 路径。
+            let Some((header, _)) = before.split_once("<global>") else {
+                bail!("Invalid virtual display settings");
+            };
+            let compatible = after.replace(
+                "<D3D12SwapChain>true</D3D12SwapChain>",
+                "<D3D12SwapChain>false</D3D12SwapChain>",
+            );
+            format!("{header}<global><g_refresh_rate>60</g_refresh_rate></global><resolutions>{requested}</resolutions>{compatible}")
+        } else {
+            format!("{before}{requested}</resolutions>{after}")
+        };
         fs::write(root.join("vdd_settings.xml"), xml)?;
         let info = SW_DEVICE_CREATE_INFO {
             cbSize: std::mem::size_of::<SW_DEVICE_CREATE_INFO>() as _,
-            pszInstanceId: w!("Display"),
+            pszInstanceId: if privacy {
+                w!("PrivateDesktop")
+            } else {
+                w!("Display")
+            },
             pszzHardwareIds: w!("MttVDD\0"),
             pszDeviceDescription: w!("PrivateDesk"),
             CapabilityFlags: (SWDeviceCapabilitiesRemovable.0

@@ -2734,6 +2734,37 @@ lazy_static::lazy_static! {
 mod cursor_shape_tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Moves the system pointer only on an isolated Windows runner"]
+    fn swd_cursor_position_is_returned_only_to_its_input_owner() -> ResultType<()> {
+        if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+            bail!("Requires an isolated Windows desktop");
+        }
+        let lease = crate::virtual_display_manager::wireless::Lease::open((1920, 1080, 120), 42)?;
+        let display = scrap::Display::all()?.into_iter()
+            .find(|d| lease.matches(&d.name())).expect("missing extension");
+        let (x, y) = display.origin();
+        let service = EmptyExtraFieldService::new(NAME_POS.to_owned(), false);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        service.on_subscribe(ConnInner::new(42, Some(tx), None));
+        let mut state = StatePos { cursor_pos: (x, y) };
+        assert!(crate::platform::windows::set_cursor_pos(x + 90, y + 80));
+        let actual = crate::get_cursor_pos().expect("no host pointer");
+        assert_eq!(actual, (x + 90, y + 80));
+        update_last_cursor_pos(actual.0, actual.1);
+        update_latest_input_cursor_time(42);
+        run_pos(service.clone(), &mut state)?;
+        let (_, reply) = rx.try_recv().expect("host pointer missing");
+        assert_eq!((reply.cursor_position().x, reply.cursor_position().y), actual);
+        drop(lease);
+        update_last_cursor_pos(0, 0);
+        update_latest_input_cursor_time(42);
+        run_pos(service, &mut state)?;
+        assert!(rx.try_recv().is_err());
+        Ok(())
+    }
+
     fn shape(id: u64) -> Arc<Message> {
         let mut msg = Message::new();
         msg.set_cursor_data(CursorData {

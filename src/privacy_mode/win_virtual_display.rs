@@ -1,5 +1,5 @@
 use super::{PrivacyMode, PrivacyModeState, INVALID_PRIVACY_MODE_CONN_ID, NO_PHYSICAL_DISPLAYS};
-use crate::{platform::windows::reg_display_settings, virtual_display_manager::{self, vdd}};
+use crate::{platform::windows::reg_display_settings, virtual_display_manager};
 use hbb_common::{
     allow_err, bail, config::Config, log, tokio::sync::mpsc::UnboundedSender, ResultType,
 };
@@ -35,16 +35,8 @@ const CONFIG_KEY_REG_RECOVERY: &str = base::config::keys::OPTION_REG_RECOVERY;
 const ADDED_DISPLAY: &str = "added_display";
 const STATE_CHECK_LOG_INTERVAL: Duration = Duration::from_secs(60);
 
-fn privacy_device() -> &'static str {
-    if vdd::available() { vdd::DEVICE } else { virtual_display_manager::get_cur_device_string() }
-}
-
-fn privacy_output(name: &str) -> bool {
-    if vdd::available() { vdd::is_display(name) } else { virtual_display_manager::amyuni_idd::is_my_display(name) }
-}
-
 fn check_active_displays(displays: impl Iterator<Item = DISPLAY_DEVICEW>) -> ResultType<()> {
-    let device_string: Vec<u16> = privacy_device()
+    let device_string: Vec<u16> = virtual_display_manager::get_cur_device_string()
         .encode_utf16()
         .collect();
     let mut has_virtual_display = false;
@@ -72,7 +64,7 @@ fn check_active_displays(displays: impl Iterator<Item = DISPLAY_DEVICEW>) -> Res
 pub(crate) fn privacy_capturer(display: scrap::Display) -> ResultType<scrap::Capturer> {
     use scrap::TraitCapturer;
     check_current_displays()?;
-    if !privacy_output(&display.name()) {
+    if !virtual_display_manager::amyuni_idd::is_my_display(&display.name()) {
         bail!("Privacy display is not active");
     }
     let mut capture = scrap::Capturer::new(display)?;
@@ -80,6 +72,30 @@ pub(crate) fn privacy_capturer(display: scrap::Display) -> ResultType<scrap::Cap
         bail!("Failed to initialize privacy display capture");
     }
     Ok(capture)
+}
+
+// 驱动报告完成并不保证已经能采到画面。失败仍由 TurnOnGuard 恢复原始桌面。
+fn verify_privacy_frame(name: &str) -> ResultType<()> {
+    use scrap::TraitCapturer;
+    let start = std::time::Instant::now();
+    loop {
+        check_current_displays()?;
+        if let Some(display) = scrap::Display::all()?.into_iter().find(|d| {
+            d.is_primary() && d.name().trim_end_matches('\0').eq_ignore_ascii_case(name)
+        }) {
+            let mut capture = privacy_capturer(display)?;
+            while start.elapsed() < Duration::from_secs(3) {
+                if capture.frame(Duration::from_millis(100)).is_ok() {
+                    return check_current_displays();
+                }
+                thread::sleep(Duration::from_millis(80));
+            }
+        }
+        if start.elapsed() >= Duration::from_secs(3) {
+            bail!("The virtual desktop did not produce a frame. Restoring displays.");
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
 }
 
 fn check_current_displays() -> ResultType<()> {
@@ -188,7 +204,6 @@ pub struct PrivacyModeImpl {
     displays: Vec<Display>,
     virtual_displays: Vec<Display>,
     virtual_displays_added: Vec<u32>,
-    vdd_device: Option<vdd::Device>,
 }
 
 struct TurnOnGuard<'a> {
@@ -228,7 +243,6 @@ impl PrivacyModeImpl {
             displays: Vec::new(),
             virtual_displays: Vec::new(),
             virtual_displays_added: Vec::new(),
-            vdd_device: None,
         }
     }
 
@@ -284,7 +298,7 @@ impl PrivacyModeImpl {
                 primary,
             };
 
-            let ds = privacy_device();
+            let ds = virtual_display_manager::get_cur_device_string();
             if let Ok(s) = String::from_utf16(&dd.DeviceString) {
                 if s.len() >= ds.len() && &s[..ds.len()] == ds {
                     self.virtual_displays.push(display);
@@ -553,11 +567,7 @@ impl PrivacyModeImpl {
         self.displays.clear();
         self.virtual_displays.clear();
         let is_virtual_display_added = self.virtual_displays_added.len() > 0;
-        if let Some(device) = self.vdd_device.take() {
-            allow_err!(device.close());
-        } else if vdd::available() {
-            return;
-        } else if is_virtual_display_added {
+        if is_virtual_display_added {
             self.restore_plug_out_monitor();
         } else {
             // https://github.com/rustdesk/rustdesk/pull/12114#issuecomment-2983054370
@@ -638,21 +648,7 @@ impl PrivacyMode for PrivacyModeImpl {
             succeeded: false,
         };
 
-        if vdd::available() {
-            // 保留实体输出直到新设备的身份已确认，避免接管其他程序的显示器。
-            if !guard.virtual_displays.is_empty() || virtual_display_manager::wireless::active() {
-                bail!("Another virtual display is already active.");
-            }
-            let (device, name) = vdd::Device::open((width as u32, height as u32, 60))?;
-            guard.vdd_device = Some(device);
-            guard.set_displays();
-            if guard.virtual_displays.len() != 1 || guard.displays.is_empty()
-                || decode_display_name(&guard.virtual_displays[0].name)? != name {
-                bail!("Unexpected privacy display topology.");
-            }
-        } else {
-            guard.ensure_virtual_display(is_async_mode)?;
-        }
+        guard.ensure_virtual_display(is_async_mode)?;
         if guard.virtual_displays.is_empty() {
             log::debug!("No virtual displays");
             bail!("No virtual displays.");
@@ -675,10 +671,7 @@ impl PrivacyMode for PrivacyModeImpl {
             && !guard.virtual_displays_added.is_empty()
             && guard.virtual_displays.len() == 1)
             .then_some(primary_display_name.as_str());
-        let mut reg_recovery = display_recovery_value(registry, added_display)?;
-        if guard.vdd_device.is_some() {
-            reg_recovery["privatedesk_vdd"] = true.into();
-        }
+        let reg_recovery = display_recovery_value(registry, added_display)?;
         if !reg_recovery.is_null() {
             Config::set_option(
                 CONFIG_KEY_REG_RECOVERY.to_owned(),
@@ -688,7 +681,11 @@ impl PrivacyMode for PrivacyModeImpl {
             reset_config_reg_connectivity();
         };
 
-        check_current_displays()?;
+        if virtual_display_manager::is_amyuni_idd() {
+            verify_privacy_frame(&primary_display_name)?;
+        } else {
+            check_current_displays()?;
+        }
 
         // OpenInputDesktop and block the others' input ?
         guard.conn_id = conn_id;
@@ -705,7 +702,7 @@ impl PrivacyMode for PrivacyModeImpl {
         state: Option<PrivacyModeState>,
     ) -> ResultType<()> {
         self.check_off_conn_id(conn_id)?;
-        super::win_input::unhook()?;
+        let unhook = super::win_input::unhook();
         let _tmp_ignore_changed_holder = crate::display_service::temp_ignore_displays_changed();
         self.restore();
         // We need to force restore the registry connectivity.
@@ -724,7 +721,7 @@ impl PrivacyMode for PrivacyModeImpl {
             self.conn_id = INVALID_PRIVACY_MODE_CONN_ID.to_owned();
         }
 
-        Ok(())
+        unhook
     }
 
     #[inline]
@@ -785,7 +782,7 @@ pub fn restore_reg_connectivity(plug_out_monitors: bool, force: bool) {
         return;
     }
     if plug_out_monitors {
-        if !vdd::available() {
+        if !virtual_display_manager::vdd::available() {
             let _ = virtual_display_manager::plug_out_monitor(-1, true, false);
         }
         if let Err(err) = recover_added_display(&config_recovery_value) {
@@ -817,10 +814,8 @@ mod tests {
         let mut mode = PrivacyModeImpl::new(PRIVACY_MODE_IMPL);
         assert!(virtual_display_manager::is_virtual_display_supported());
         let before = scrap::Display::all()?.len();
-        if !vdd::available() {
         let added = virtual_display_manager::amyuni_idd::prepare_privacy_monitor(|| false)?;
         mode.add_prepared_virtual_display(added.ok_or_else(|| hbb_common::anyhow::anyhow!("Expected a new monitor"))?)?;
-        }
         if let Err(error) = mode.turn_on_privacy(55) {
             mode.restore_plug_out_monitor();
             return Err(error);
@@ -829,7 +824,7 @@ mod tests {
         {
             let displays = scrap::Display::all()?;
             let display = displays.into_iter().find(|d| d.is_primary()
-                && privacy_output(&d.name()))
+                && virtual_display_manager::amyuni_idd::is_my_display(&d.name()))
                 .ok_or_else(|| hbb_common::anyhow::anyhow!("Missing virtual primary"))?;
             let mut capture = privacy_capturer(display)?;
             let mut received = false;
@@ -886,7 +881,7 @@ mod tests {
 
     #[test]
     fn privacy_mode_checks_active_displays() {
-        let virtual_name = privacy_device();
+        let virtual_name = virtual_display_manager::get_cur_device_string();
         let active = DISPLAY_DEVICE_ACTIVE;
         let mirror = active | DISPLAY_DEVICE_MIRRORING_DRIVER;
         for (devices, expected) in [

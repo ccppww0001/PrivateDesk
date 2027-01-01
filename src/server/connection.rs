@@ -5172,11 +5172,10 @@ impl Connection<'_> {
                         self.inner.clone(),
                         self.peer_keyboard_enabled() || self.show_remote_cursor,
                     );
-                    s.write().unwrap().subscribe(
-                        NAME_POS,
-                        self.inner.clone(),
-                        self.show_remote_cursor,
-                    );
+                    let positions = self.show_remote_cursor;
+                    #[cfg(windows)]
+                    let positions = positions || self.wireless_display.is_some();
+                    s.write().unwrap().subscribe(NAME_POS, self.inner.clone(), positions);
                 }
             }
         }

@@ -230,7 +230,6 @@ pub fn prepare_virtual_display(
 ) -> ResultType<Option<oneshot::Receiver<ResultType<Option<u32>>>>> {
     const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
     if get_supported_impl(impl_key) != PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
-        || crate::virtual_display_manager::vdd::available()
         || !crate::virtual_display_manager::is_amyuni_idd()
         || !crate::virtual_display_manager::is_virtual_display_supported()
         || get_privacy_mode_conn_id()
@@ -238,6 +237,7 @@ pub fn prepare_virtual_display(
     {
         return Ok(None);
     }
+    // 仅隐私桌面会关闭全部物理输出。使用兼容驱动，避免扩展屏驱动在此切换时崩溃。
     let (tx, rx) = oneshot::channel();
     std::thread::Builder::new()
         .name("privacy-prepare".to_owned())
@@ -303,9 +303,7 @@ async fn turn_on_privacy_async(
     #[cfg(windows)] prepared_display: Option<u32>,
 ) -> Option<ResultType<bool>> {
     let (tx, rx) = oneshot::channel();
-    #[cfg(windows)]
-    let advanced = impl_key == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
-        && crate::virtual_display_manager::vdd::available();
+    let wait_ms = if impl_key == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY { 12500 } else { 7500 };
     std::thread::spawn(move || {
         let res = turn_on_privacy_sync(
             &impl_key,
@@ -315,12 +313,8 @@ async fn turn_on_privacy_async(
         );
         let _ = tx.send(res);
     });
-    // 专用设备在隐私模式的工作线程中启用，需要等待 Windows 重新枚举。
-    #[cfg(windows)]
-    let timeout = if advanced { 35000 } else { 7500 };
-    #[cfg(not(windows))]
-    let timeout = 7500;
-    match hbb_common::timeout(timeout, rx).await {
+    // 切换拓扑后等待虚拟主屏首帧，不能提前把仍在后台执行的操作报成失败。
+    match hbb_common::timeout(wait_ms, rx).await {
         Ok(res) => match res {
             Ok(res) => res,
             Err(e) => Some(Err(anyhow!(e.to_string()))),

@@ -1,8 +1,11 @@
 import 'dart:io';
+import 'dart:ui' show Offset;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_custom_cursor/flutter_custom_cursor.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/shared_state.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/generated_bridge.dart' show CursorShape;
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/native/custom_cursor.dart';
@@ -32,6 +35,8 @@ class _FFI extends Fake implements FFI {
     ffiModel = FfiModel(WeakReference(this));
     cursorModel = _Cursor(this);
   }
+  @override
+  final String id = 'cursor-test';
   @override
   final SessionID sessionId = const Uuid().v4obj();
   @override
@@ -92,6 +97,36 @@ void main() {
   tearDown(() {
     ffi.cursorModel.disposeImages();
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+  });
+
+  test('副屏跟随主机真实坐标，离屏隐藏；隐私桌面保留本地指针', () async {
+    PrivacyModeState.init(ffi.id);
+    addTearDown(() => PrivacyModeState.delete(ffi.id));
+    final model = ffi.ffiModel;
+    final peer = model.pi;
+    peer.platform = kPeerPlatformWindows;
+    peer.displays.addAll([Display(), Display()..x = -1920 ..width = 1920 ..height = 1080]);
+    peer.platformAdditions['pd_screen'] = {'active': true, 'index': 1};
+    expect(model.wirelessCursor, isFalse);
+    peer.currentDisplay = 1;
+    expect(model.wirelessCursor, isTrue);
+    final c = ffi.cursorModel;
+    await c.updateCursorPosition({'x': '-1800', 'y': '64'}, ffi.id);
+    expect(c.wirelessPosition, const Offset(120, 64));
+    expect(c.gotMouseControl, isTrue);
+    await c.updateCursorPosition({'x': '0', 'y': '120'}, ffi.id);
+    expect(c.wirelessPosition, isNull);
+    peer.currentDisplay = 0;
+    peer.platformAdditions['pd_screen'] = {'active': false};
+    await c.updateCursorPosition({'x': '301', 'y': '88'}, ffi.id);
+    expect(c.offset, const Offset(301, 88));
+    PrivacyModeState.find(ffi.id).value = kPrivacyModeImplVirtualDisplay;
+    expect(model.privateCursor, isTrue);
+    await c.updateCursorPosition({'x': '97', 'y': '127'}, ffi.id);
+    expect(c.offset, const Offset(301, 88));
+    PrivacyModeState.find(ffi.id).value = '';
+    await c.updateCursorPosition({'x': '97', 'y': '127'}, ffi.id);
+    expect(c.offset, const Offset(97, 127));
   });
 
   test(

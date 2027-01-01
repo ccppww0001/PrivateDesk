@@ -210,8 +210,9 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
       _timedOut = false;
       _requestError = error;
       if (error != null) return;
-      _modeValue = "${screen['width']}x${screen['height']}@${screen['hz']}";
       _dpi = int.tryParse('${screen['dpi'] ?? ''}');
+      if (action == 'scale') return;
+      _modeValue = "${screen['width']}x${screen['height']}@${screen['hz']}";
       if (screen['custom'] != true || action == 'close') _custom = false;
       if (!_custom && !active && screen['custom'] == true) {
         _useLocal();
@@ -243,7 +244,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
 
   Future<void> _send(String action, {WirelessDisplayMode? mode, int? dpi}) async {
     if (_busy) return;
-    if ((action == 'open' || action == 'configure') && !_canCreate) return;
+    if ((action == 'open' || action == 'configure' || action == 'scale') && !_canCreate) return;
     FocusScope.of(context).unfocus();
     final payload = <String, dynamic>{'action': action};
     if (action == 'open' && (_screen['fit'] == true || _screen['custom'] == true)) {
@@ -251,6 +252,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
       if (local == null) return;
       payload.addAll({'width': local.width, 'height': local.height, 'hz': local.hz});
     }
+    if (action == 'scale' && dpi != null) payload['dpi'] = dpi;
     if (action == 'configure' && mode != null && dpi != null) {
       payload.addAll(
           {'width': mode.width, 'height': mode.height, 'hz': mode.hz, 'dpi': dpi});
@@ -344,9 +346,42 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     ]);
   }
 
+  Widget _scaleControls(List<int> scales, bool enabled) {
+    final current = int.tryParse('${_screen['dpi']}');
+    final index = current == null ? -1 : scales.indexOf(current);
+    final label = _chinese ? 'Windows 缩放' : 'Windows scaling';
+    if (index < 0) {
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(label),
+        subtitle: Text(_chinese ? 'Windows 暂未返回可用档位，请刷新。' : 'No scale available. Refresh to retry.'),
+      );
+    }
+    return Wrap(alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Text(label, style: Theme.of(context).textTheme.bodyLarge),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(
+          tooltip: _chinese ? '减小 Windows 缩放' : 'Decrease Windows scaling',
+          icon: const Icon(Icons.remove_circle_outline),
+          onPressed: enabled && index > 0
+              ? () => _send('scale', dpi: scales[index - 1]) : null,
+        ),
+        Text('$current%', style: Theme.of(context).textTheme.titleMedium),
+        IconButton(
+          tooltip: _chinese ? '增大 Windows 缩放' : 'Increase Windows scaling',
+          icon: const Icon(Icons.add_circle_outline),
+          onPressed: enabled && index + 1 < scales.length
+              ? () => _send('scale', dpi: scales[index + 1]) : null,
+        ),
+      ]),
+    ]);
+  }
+
   String get _progress => switch (_switching ? 'select' : _pending) {
         'open' => _chinese ? '正在创建副屏…' : 'Creating display…',
         'configure' => _chinese ? '正在应用显示参数…' : 'Applying settings…',
+        'scale' => _chinese ? '正在调整 Windows 缩放…' : 'Changing Windows scaling…',
         'close' => _chinese ? '正在恢复主屏…' : 'Restoring desktop…',
         'select' => _chinese ? '正在切换画面…' : 'Switching displays…',
         _ => _chinese ? '正在读取显示状态…' : 'Checking displays…',
@@ -580,7 +615,9 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
               },
               appEnabled,
               (value) => _modeValue = value),
-        if (active && selectedDpi != null)
+        if (active && screen['scaleOnly'] == true)
+          _scaleControls(scales, appEnabled)
+        else if (active && selectedDpi != null)
           _choice(
               _chinese ? 'Windows 缩放' : 'Windows scaling',
               '$selectedDpi',

@@ -375,6 +375,13 @@ fn run_pos(sp: EmptyExtraFieldService, state: &mut StatePos) -> ResultType<()> {
                 0
             }
         };
+        // 副屏不绘制本地预测指针，控制端自己的输入也需要 Windows 确认的坐标。
+        #[cfg(windows)]
+        let exclude = if exclude == crate::virtual_display_manager::wireless::owner() {
+            0
+        } else {
+            exclude
+        };
         sp.send_without(msg_out, exclude);
     }
     state.cursor_pos = (x, y);

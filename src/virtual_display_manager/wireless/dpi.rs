@@ -3,6 +3,8 @@ use hbb_common::{bail, ResultType};
 use std::{
     mem::{size_of, zeroed},
     ptr::null_mut,
+    thread,
+    time::Duration,
 };
 use winapi::um::wingdi::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
@@ -109,7 +111,15 @@ fn range(name: &str) -> ResultType<ScaleRange> {
 }
 
 pub(super) fn options(name: &str) -> ResultType<(u32, Vec<u32>)> {
-    let r = range(name)?;
+    let mut result = range(name);
+    for _ in 0..4 {
+        if result.is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+        result = range(name);
+    }
+    let r = result?;
     Ok((
         LEVELS[(r.current - r.min) as usize],
         LEVELS[..=(r.max - r.min) as usize].to_vec(),
@@ -130,10 +140,16 @@ pub(super) fn set(name: &str, percent: u32) -> ResultType<()> {
     };
     request.header._type = (-4i32) as u32;
     request.header.size = size_of::<ScaleRequest>() as u32;
-    if unsafe { DisplayConfigSetDeviceInfo(&mut request.header) } != 0
-        || options(name)?.0 != percent
-    {
+    if unsafe { DisplayConfigSetDeviceInfo(&mut request.header) } != 0 {
         bail!("Windows could not apply the requested display scale");
     }
-    Ok(())
+    for attempt in 0..10 {
+        if matches!(options(name), Ok((current, _)) if current == percent) {
+            return Ok(());
+        }
+        if attempt < 9 {
+            thread::sleep(Duration::from_millis(150));
+        }
+    }
+    bail!("Windows could not verify the requested display scale")
 }

@@ -2,15 +2,19 @@
 use super::{amyuni_idd, vdd};
 use hbb_common::{bail, log, ResultType};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 mod dpi;
 mod modes;
 
 // 驱动共用显示模式配置，只允许一个无线副屏会话。
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+static ACTIVE: AtomicI32 = AtomicI32::new(0);
 
 pub(crate) fn active() -> bool {
+    owner() != 0
+}
+
+pub(crate) fn owner() -> i32 {
     ACTIVE.load(Ordering::Acquire)
 }
 
@@ -21,9 +25,12 @@ pub(crate) struct Lease {
 }
 
 impl Lease {
-    pub(crate) fn open(target: (u32, u32, u32)) -> ResultType<Self> {
+    pub(crate) fn open(target: (u32, u32, u32), owner: i32) -> ResultType<Self> {
+        if owner <= 0 {
+            bail!("Invalid wireless display owner.");
+        }
         if ACTIVE
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(0, owner, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
             bail!("A wireless display is already in use.");
@@ -79,6 +86,7 @@ impl Lease {
         modes::verify_extended(&self.name)?;
         let mut data = modes::describe(&self.name)?;
         let (current, choices) = dpi::options(&self.name).unwrap_or_default();
+        data["scaleOnly"] = json!(true);
         data["dpi"] = json!(current);
         data["scales"] = json!(choices);
         Ok(data)
@@ -109,10 +117,18 @@ impl Lease {
             }
         }
         if scale > 0 {
-            let (before, _) = dpi::options(&self.name)?;
-            if before == scale {
-                return Ok(());
-            }
+            self.set_scale(scale)?;
+        }
+        Ok(())
+    }
+
+    // 独立缩放不重建显示器，不修改当前分辨率或刷新率。
+    pub(crate) fn set_scale(&mut self, scale: u32) -> ResultType<()> {
+        let (before, choices) = dpi::options(&self.name)?;
+        if !choices.contains(&scale) {
+            bail!("Unsupported scaling percentage");
+        }
+        if before != scale {
             self.restore_scale.get_or_insert(before);
             dpi::set(&self.name, scale)?;
         }
@@ -140,7 +156,7 @@ impl Drop for Lease {
         if let Err(err) = self.detach() {
             log::warn!("Could not release wireless display: {}", err);
         }
-        ACTIVE.store(false, Ordering::Release);
+        ACTIVE.store(0, Ordering::Release);
     }
 }
 
@@ -164,12 +180,13 @@ mod tests {
         );
         if !vdd::available() {
             // 驱动缺失时不再悄悄创建固定 60 Hz 的兼容屏。
-            assert!(Lease::open((2560, 1600, 120)).is_err());
+            assert!(Lease::open((2560, 1600, 120), 1).is_err());
             assert_eq!(windows::get_device_names(None), before);
             return Ok(());
         }
-        let mut lease = Lease::open((2560, 1600, 120))?;
-        assert!(Lease::open((0, 0, 0)).is_err());
+        let mut lease = Lease::open((2560, 1600, 120), 1)?;
+        assert_eq!(owner(), 1);
+        assert!(Lease::open((0, 0, 0), 2).is_err());
         assert!(lease.configure(1, 1, 1, 0).is_err());
         for (w, h, hz) in [
             (2560, 1600, 120),
@@ -186,6 +203,25 @@ mod tests {
             assert_eq!(during.len(), before.len() + 1);
             assert!(before.iter().all(|name| during.contains(name)));
             println!("Windows applied {w}x{h} @ {hz} Hz");
+        }
+        let info = lease.describe()?;
+        let choices = info["scales"]
+            .as_array()
+            .ok_or_else(|| hbb_common::anyhow::anyhow!("Scaling choices missing"))?;
+        assert!(
+            choices.len() >= 2,
+            "Windows returned insufficient scaling choices: {info}"
+        );
+        for scale in [
+            choices[0].as_u64().unwrap() as u32,
+            choices[1].as_u64().unwrap() as u32,
+        ] {
+            lease.set_scale(scale)?;
+            let applied = lease.describe()?;
+            assert_eq!(applied["dpi"], scale);
+            assert_eq!(applied["width"], 1920);
+            assert_eq!(applied["hz"], 240);
+            println!("Windows applied and read back {scale}% scaling");
         }
         drop(lease);
         assert_eq!(windows::get_device_names(None), before);

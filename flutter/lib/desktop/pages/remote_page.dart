@@ -995,15 +995,13 @@ class _RemotePageState extends State<RemotePage>
       )
     ];
 
-    if (!_ffi.canvasModel.cursorEmbedded) {
-      paints
-          .add(Obx(() => _showRemoteCursor.isFalse || _remoteCursorMoved.isFalse
-              ? Offstage()
-              : CursorPaint(
-                  id: widget.id,
-                  zoomCursor: _zoomCursor,
-                )));
-    }
+    paints.add(Consumer<FfiModel>(builder: (_, model, __) => Obx(() {
+      final ordinary = _showRemoteCursor.value && _remoteCursorMoved.value;
+      return !model.pi.cursorEmbedded && !model.privateCursor &&
+              (model.wirelessCursor || ordinary)
+          ? CursorPaint(id: widget.id, zoomCursor: _zoomCursor)
+          : const Offstage();
+    })));
     paints.add(
       Positioned(
         top: 10,
@@ -1126,6 +1124,7 @@ class _ImagePaintState extends State<ImagePaint> {
 
     bool isViewOriginal() => c.viewStyle.style == kRemoteViewStyleOriginal;
 
+    final cursorMode = Provider.of<FfiModel>(context);
     mouseRegion({child}) => Obx(() {
           double getCursorScale() {
             var c = Provider.of<CanvasModel>(context);
@@ -1138,14 +1137,14 @@ class _ImagePaintState extends State<ImagePaint> {
 
           return MouseRegion(
               cursor: cursorOverImage.isTrue
-                  ? c.cursorEmbedded
+                  ? c.cursorEmbedded || cursorMode.wirelessCursor
                       ? SystemMouseCursors.none
                       // Hide cursor when relative mouse mode is active
                       : widget.ffi.inputModel.relativeMouseMode.value
                           ? SystemMouseCursors.none
                           : keyboardEnabled.isTrue
                               ? (() {
-                                  if (remoteCursorMoved.isTrue) {
+                                  if (!cursorMode.privateCursor && remoteCursorMoved.isTrue) {
                                     _lastRemoteCursorMoved = true;
                                     return SystemMouseCursors.none;
                                   } else {
@@ -1465,6 +1464,9 @@ class CursorPaint extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = Provider.of<CursorModel>(context);
     final c = Provider.of<CanvasModel>(context);
+    final wireless = Provider.of<FfiModel>(context).wirelessCursor;
+    final position = wireless ? m.wirelessPosition : Offset(m.x, m.y);
+    if (position == null || (wireless && m.image == null)) return const Offstage();
     double hotx = m.hotx;
     double hoty = m.hoty;
     if (m.image == null) {
@@ -1494,13 +1496,13 @@ class CursorPaint extends StatelessWidget {
       }
     }
 
-    double x = (m.x - hotx) * c.scale + cx;
-    double y = (m.y - hoty) * c.scale + cy;
+    double x = (position.dx - hotx) * c.scale + cx;
+    double y = (position.dy - hoty) * c.scale + cy;
     double scale = 1.0;
     final isViewOriginal = c.viewStyle.style == kRemoteViewStyleOriginal;
     if (zoomCursor.value || isViewOriginal) {
-      x = m.x - hotx + cx / c.scale;
-      y = m.y - hoty + cy / c.scale;
+      x = position.dx - hotx + cx / c.scale;
+      y = position.dy - hoty + cy / c.scale;
       scale = c.scale;
     }
 

@@ -683,7 +683,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Widget getRawPointerAndKeyBody(Widget child) {
     final ffiModel = Provider.of<FfiModel>(context);
     return RawPointerMouseRegion(
-      cursor: ffiModel.keyboard ? SystemMouseCursors.none : MouseCursor.defer,
+      cursor: ffiModel.keyboard || ffiModel.wirelessCursor || ffiModel.privateCursor
+          ? SystemMouseCursors.none : MouseCursor.defer,
       inputModel: inputModel,
       // Disable RawKeyFocusScope before the connecting is established.
       // The "Delete" key on the soft keyboard may be grabbed when inputting the password dialog.
@@ -806,8 +807,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   bool get showCursorPaint =>
       !gFFI.ffiModel.isPeerAndroid &&
-      !gFFI.canvasModel.cursorEmbedded &&
-      !gFFI.inputModel.relativeMouseMode.value;
+      (!gFFI.canvasModel.cursorEmbedded || gFFI.ffiModel.privateCursor) &&
+      (!gFFI.inputModel.relativeMouseMode.value ||
+          gFFI.ffiModel.wirelessCursor || gFFI.ffiModel.privateCursor);
 
   // The key bar sits above the canvas, outside its gesture region: a touch on the bar must not
   // also reach the canvas recognizers, which would send it to the remote as a mouse event.
@@ -824,7 +826,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               showGestureHelp: _showGestureHelp);
         }),
         if (showCursorPaint) CursorPaint(widget.id),
-        if (gFFI.ffiModel.touchMode)
+        if (gFFI.ffiModel.touchMode && !gFFI.ffiModel.wirelessCursor)
           FloatingMouse(
             ffi: gFFI,
           ),
@@ -935,7 +937,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           ];
           // Holding a virtual button while another finger drags needs both pointers in the canvas
           // recognizers (isSpecialHoldDragActive), so these stay inside the gesture region.
-          if (!gFFI.ffiModel.touchMode) {
+          if (!gFFI.ffiModel.touchMode && !gFFI.ffiModel.wirelessCursor) {
             paints.add(FloatingMouseWidgets(
               ffi: gFFI,
             ));
@@ -1728,18 +1730,20 @@ class CursorPaint extends StatelessWidget {
     final m = Provider.of<CursorModel>(context);
     final c = Provider.of<CanvasModel>(context);
     final ffiModel = Provider.of<FfiModel>(context);
+    final remotePosition = ffiModel.wirelessCursor ? m.wirelessPosition : null;
+    if (ffiModel.wirelessCursor && remotePosition == null) return const Offstage();
     final s = c.scale;
     double hotx = m.hotx;
     double hoty = m.hoty;
     var image = m.image;
-    if (image == null) {
+    if (image == null && !ffiModel.wirelessCursor) {
       if (preDefaultCursor.image != null) {
         image = preDefaultCursor.image;
         hotx = preDefaultCursor.image!.width / 2;
         hoty = preDefaultCursor.image!.height / 2;
       }
     }
-    if (preForbiddenCursor.image != null &&
+    if (!ffiModel.wirelessCursor && preForbiddenCursor.image != null &&
         !ffiModel.viewOnly &&
         !ffiModel.keyboard &&
         !ShowRemoteCursorState.find(id).value) {
@@ -1763,8 +1767,8 @@ class CursorPaint extends StatelessWidget {
     return CustomPaint(
       painter: ImagePainter(
           image: image,
-          x: (m.x - hotx) * factor + c.x / s2,
-          y: (m.y - hoty) * factor + (c.y + adjust) / s2,
+          x: ((remotePosition?.dx ?? m.x) - hotx) * factor + c.x / s2,
+          y: ((remotePosition?.dy ?? m.y) - hoty) * factor + (c.y + adjust) / s2,
           scale: s2),
     );
   }

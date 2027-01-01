@@ -1,7 +1,7 @@
 use super::{
     display_service,
     virtual_display_manager::{self, wireless::Lease},
-    Connection, Message, PeerInfo,
+    Connection, CursorPosition, Message, PeerInfo, NAME_POS,
 };
 use hbb_common::{bail, tokio::task::spawn_blocking, ResultType};
 use serde_derive::Deserialize;
@@ -24,11 +24,19 @@ enum Request {
         hz: u32,
         dpi: u32,
     },
+    Scale {
+        dpi: u32,
+    },
     Status,
     Close,
 }
 
-fn execute(lease: &mut Option<Lease>, command: Request, allowed: bool) -> ResultType<()> {
+fn execute(
+    lease: &mut Option<Lease>,
+    command: Request,
+    allowed: bool,
+    owner: i32,
+) -> ResultType<()> {
     // 权限撤销后仍允许会话释放自己创建的副屏，设备名和索引始终由主机确定。
     if matches!(command, Request::Close) {
         if let Some(screen) = lease.as_mut() {
@@ -42,7 +50,13 @@ fn execute(lease: &mut Option<Lease>, command: Request, allowed: bool) -> Result
     }
     match command {
         Request::Open { width, height, hz } if lease.is_none() => {
-            *lease = Some(Lease::open((width, height, hz))?);
+            *lease = Some(Lease::open((width, height, hz), owner)?);
+        }
+        Request::Scale { dpi } => {
+            let Some(screen) = lease.as_mut() else {
+                bail!("Open a wireless display first.")
+            };
+            screen.set_scale(dpi)?;
         }
         Request::Configure {
             width,
@@ -119,6 +133,7 @@ impl Connection<'_> {
             Request::Open { .. } => "open",
             Request::Close => "close",
             Request::Status => "status",
+            Request::Scale { .. } => "scale",
             Request::Configure { .. } => "configure",
         };
         let allowed = self.stream.is_secured()
@@ -130,8 +145,10 @@ impl Connection<'_> {
             && crate::platform::is_installed()
             && crate::platform::windows::is_self_service_running();
         let mut lease = self.wireless_display.take();
+        let previous = lease.is_some();
+        let owner = self.inner.id;
         let result = spawn_blocking(move || {
-            let error = execute(&mut lease, command, allowed)
+            let error = execute(&mut lease, command, allowed, owner)
                 .err()
                 .map(|err| err.to_string());
             let reply = snapshot(lease.as_ref(), action, error);
@@ -145,6 +162,17 @@ impl Connection<'_> {
             }
             Err(err) => Err(err.into()),
         };
+        // 无线副屏按会话临时订阅主机坐标，结束后恢复原先的光标选项。
+        let active = self.wireless_display.is_some();
+        if active != previous {
+            if let Some(server) = self.server.upgrade() {
+                server.write().unwrap().subscribe(
+                    NAME_POS,
+                    self.inner.clone(),
+                    active || self.show_remote_cursor,
+                );
+            }
+        }
         // 只向发起连接发送副屏状态，普通显示器列表依旧由显示服务同步。
         let mut msg = Message::new();
         match reply {
@@ -157,6 +185,17 @@ impl Connection<'_> {
             }),
         }
         self.send(msg).await;
+        if active && allowed {
+            if let Some((x, y)) = crate::get_cursor_pos() {
+                let mut initial = Message::new();
+                initial.set_cursor_position(CursorPosition {
+                    x,
+                    y,
+                    ..Default::default()
+                });
+                self.send(initial).await;
+            }
+        }
     }
 }
 
@@ -174,7 +213,8 @@ mod tests {
                 height: 0,
                 hz: 0
             },
-            false
+            false,
+            1
         )
         .is_err());
         assert!(execute(
@@ -185,9 +225,11 @@ mod tests {
                 hz: 60,
                 dpi: 100,
             },
-            true
+            true,
+            1
         )
         .is_err());
-        assert!(execute(&mut lease, Request::Close, false).is_ok());
+        assert!(execute(&mut lease, Request::Scale { dpi: 150 }, true, 1).is_err());
+        assert!(execute(&mut lease, Request::Close, false, 1).is_ok());
     }
 }

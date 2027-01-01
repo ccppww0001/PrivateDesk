@@ -167,6 +167,23 @@ class FfiModel with ChangeNotifier {
   bool get isPeerLinux => _pi.platform == kPeerPlatformLinux;
   bool get isPeerWindows => _pi.platform == kPeerPlatformWindows;
 
+  // 根据当前会话和正在看的屏幕决定指针，保留用户在普通桌面上的显示偏好。
+  bool get privateCursor {
+    if (!isPeerWindows) return false;
+    final tag = PrivacyModeState.tag(parent.target?.id ?? '');
+    return Get.isRegistered<RxString>(tag: tag) &&
+        Get.find<RxString>(tag: tag).value == kPrivacyModeImplVirtualDisplay;
+  }
+
+  int? get _wirelessIndex {
+    final screen = _pi.platformAdditions['pd_screen'];
+    if (!isPeerWindows || screen is! Map || screen['active'] != true) return null;
+    final index = screen['index'];
+    return index is int && index >= 0 ? index : null;
+  }
+
+  bool get wirelessCursor => _wirelessIndex == _pi.currentDisplay && !privateCursor;
+
   bool get viewOnly => _viewOnly;
   bool get showMyCursor => _showMyCursor;
 
@@ -1767,7 +1784,12 @@ class FfiModel with ChangeNotifier {
         if (!updateJson.containsKey(kPlatformAdditionsAmyuniVirtualDisplays)) {
           _pi.platformAdditions.remove(kPlatformAdditionsAmyuniVirtualDisplays);
         }
-        if (wirelessScreenUpdate) notifyListeners();
+        if (wirelessScreenUpdate) {
+          if (_wirelessIndex == null) {
+            parent.target?.cursorModel._hostPosition = null;
+          }
+          notifyListeners();
+        }
       } catch (e) {
         debugPrint('Failed to decode platformAdditions $e');
       }
@@ -1804,6 +1826,7 @@ class FfiModel with ChangeNotifier {
     // no need to wait for the response
     pi.currentDisplay = display;
     updateCurDisplay(sessionId, updateCursorPos: updateCursorPos);
+    if (_wirelessIndex != null) notifyListeners();
     try {
       CurrentDisplayState.find(peerId).value = display;
     } catch (e) {
@@ -1840,6 +1863,10 @@ class FfiModel with ChangeNotifier {
       }
       // 物理屏和虚拟屏分辨率相同时也要刷新缩放，退出后恢复原先的显示方式。
       if (wasVirtual != (state.value == kPrivacyModeImplVirtualDisplay)) {
+        if (state.value == kPrivacyModeImplVirtualDisplay) {
+          parent.target?.cursorModel._preparePrivateCursor();
+        }
+        notifyListeners();
         await parent.target?.canvasModel.updateViewStyle();
       }
     } catch (e) {
@@ -3137,6 +3164,8 @@ class CursorModel with ChangeNotifier {
   CursorData? _cache;
   final _cacheMap = <String, CursorData>{};
   final _cacheKeys = <String>{};
+  // 主机系统坐标与触摸预测坐标分开，副屏位于主屏左侧时也可能为负值。
+  Offset? _hostPosition;
   double _x = -10000;
   double _y = -10000;
   // int.parse(evt['id']) may cause FormatException
@@ -3230,6 +3259,29 @@ class CursorModel with ChangeNotifier {
   }
 
   CursorData? get cache => _cache;
+
+  Offset? get wirelessPosition {
+    final point = _hostPosition;
+    final model = parent.target?.ffiModel;
+    if (point == null || model == null || !model.wirelessCursor) return null;
+    final display = model.pi.tryGetDisplayIfNotAllDisplay();
+    if (display == null) return null;
+    final local = point - Offset(display.x, display.y);
+    if (local.dx < 0 || local.dy < 0 || local.dx >= display.width ||
+        local.dy >= display.height) return null;
+    return local;
+  }
+
+  void _preparePrivateCursor() {
+    _hostPosition = null;
+    gotMouseControl = true;
+    final rect = parent.target?.ffiModel.rect;
+    if (rect != null && !rect.contains(offset)) {
+      _x = rect.center.dx;
+      _y = rect.center.dy;
+    }
+    notifyListeners();
+  }
 
   double get x => _x - _displayOriginX;
   double get y => _y - _displayOriginY;
@@ -3847,6 +3899,16 @@ class CursorModel with ChangeNotifier {
 
   /// Update the cursor position.
   updateCursorPosition(Map<String, dynamic> evt, String id) async {
+    final model = parent.target?.ffiModel;
+    if (model?.privateCursor == true) return;
+    if (model?._wirelessIndex != null) {
+      _hostPosition = Offset(double.parse(evt['x']), double.parse(evt['y']));
+      // 自己操作的回显不代表被控端有人抢占鼠标。
+      if (model!.wirelessCursor || !showsRemoteCursor) {
+        notifyListeners();
+        return;
+      }
+    }
     if (!isConnIn2Secs()) {
       gotMouseControl = false;
       _lastPeerMouse = DateTime.now();
@@ -3884,6 +3946,7 @@ class CursorModel with ChangeNotifier {
   }
 
   clear() {
+    _hostPosition = null;
     _x = -10000;
     _x = -10000;
     _image = null;

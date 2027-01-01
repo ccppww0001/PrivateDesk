@@ -224,4 +224,40 @@ void main() {
       expanded.dispose();
     }
   });
+  testWidgets('悬浮按钮松手后吸边，减少动画时直接停靠', (tester) async {
+    for (final reduced in [false, true]) {
+      Alignment? docked;
+      await tester.pumpWidget(MaterialApp(home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: Scaffold(body: EdgeToolbarButton(
+          key: ValueKey(reduced),
+          initialEdge: Alignment.bottomRight,
+          onDock: (edge) => docked = edge,
+          onPressed: () {},
+        )),
+      )));
+      final button = find.byIcon(Icons.expand_less);
+      final start = tester.getCenter(button);
+      final drag = await tester.startGesture(start);
+      await drag.moveBy(const Offset(-25, -25));
+      await tester.pump();
+      await drag.moveBy(const Offset(-180, -60));
+      await tester.pump();
+      final released = tester.getCenter(button);
+      expect(released.dy, lessThan(start.dy));
+      await drag.up();
+      await tester.pump();
+      expect(docked?.y, 1);
+      await tester.pump(const Duration(milliseconds: 60));
+      final mid = tester.getCenter(button);
+      if (reduced) {
+        expect(mid.dy, closeTo(start.dy, .5));
+      } else {
+        expect(mid.dy, greaterThan(released.dy));
+        expect(mid.dy, lessThan(start.dy));
+      }
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(button).dy, closeTo(start.dy, .5));
+    }
+  });
 }

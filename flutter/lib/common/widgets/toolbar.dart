@@ -1595,18 +1595,11 @@ List<Widget> getVirtualDisplayMenuChildren(
 Widget _wirelessDisplayMenuButton(FFI ffi) {
   return MenuButton(
     onPressed: () {
-      ffi.dialogManager.show((setState, close, context) => CustomAlertDialog(
-            title: Text(androidSessionChinese ? '无线副屏' : 'Wireless display'),
-            content: WirelessDisplayDialog(
-              ffi: ffi,
-              onDismiss: close,
-              onSelectDisplay: (index) async {
-                if (index >= 0 && index < ffi.ffiModel.pi.displays.length) {
-                  openMonitorInTheSameTab(index, ffi, ffi.ffiModel.pi);
-                }
-              },
-            ),
-          ));
+      showWirelessDisplay(ffi, (index) async {
+        if (index >= 0 && index < ffi.ffiModel.pi.displays.length) {
+          openMonitorInTheSameTab(index, ffi, ffi.ffiModel.pi);
+        }
+      });
     },
     ffi: ffi,
     child: Text(androidSessionChinese ? '无线副屏' : 'Wireless display'),

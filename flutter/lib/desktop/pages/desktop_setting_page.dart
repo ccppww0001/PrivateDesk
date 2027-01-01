@@ -140,7 +140,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     Get.put<PageController>(controller, tag: _kSettingPageControllerTag);
     controller.addListener(() {
       if (controller.page != null) {
-        int page = controller.page!.toInt();
+        int page = controller.page!.round();
         if (page < DesktopSettingPage.tabKeys.length) {
           selectedTab.value = DesktopSettingPage.tabKeys[page];
         }
@@ -366,28 +366,34 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
               if (index == -1) {
                 return;
               }
+              FocusScope.of(context).unfocus();
               controller.jumpToPage(index);
             }
             selectedTab.value = tab.key;
           },
           child: Row(children: [
-            Container(
+            AnimatedContainer(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero : const Duration(milliseconds: 150),
+              curve: Curves.easeOutCubic,
               width: 4,
-              height: _kTabHeight * 0.7,
-              color: selected ? _accentColor : null,
+              height: selected ? _kTabHeight * 0.7 : 0,
+              color: selected ? _accentColor : Colors.transparent,
             ),
             Icon(
               selected ? tab.selected : tab.unselected,
               color: selected ? _accentColor : null,
               size: 20,
             ).marginOnly(left: 13, right: 10),
-            Text(
+            Expanded(child: Text(
               translate(tab.label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                   color: selected ? _accentColor : null,
                   fontWeight: FontWeight.w400,
                   fontSize: _kContentFontSize),
-            ),
+            )),
           ]),
         ),
       );
@@ -2269,11 +2275,13 @@ class _DisplayState extends State<_Display> {
     final key = 'privacy-mode-impl-key';
     onChanged(String value) async {
       await bind.mainSetOption(key: key, value: value);
-      setState(() {});
+      if (mounted) setState(() {});
     }
 
     String groupValue = bind.mainGetOptionSync(key: key);
-    if (groupValue.isEmpty) {
+    if (privacyModeImpls.length == 1) {
+      groupValue = privacyModeImpls.first[0] as String;
+    } else if (!privacyModeImpls.any((item) => item[0] == groupValue)) {
       groupValue = bind.mainDefaultPrivacyModeImpl();
     }
     return _Card(
@@ -2286,11 +2294,20 @@ class _DisplayState extends State<_Display> {
                 groupValue: groupValue,
                 label: impl[1] as String,
                 onChanged: onChanged),
-        if (wallpaper)
-          PrivacyWallpaper(
-              language: bind.mainGetLocalOption(key: kCommConfKeyLang),
-              systemLocale: localeName),
-        if (virtual) privacyDisplayResolution(),
+        // 仅展开当前模式的设置，不让虚拟屏参数与遮罩壁纸混在一起。
+        AnimatedSize(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero : const Duration(milliseconds: 170),
+          alignment: Alignment.topLeft,
+          curve: Curves.easeOutCubic,
+          child: wallpaper && groupValue == kPrivacyModeImplExcludeFromCapture
+              ? PrivacyWallpaper(
+                  language: bind.mainGetLocalOption(key: kCommConfKeyLang),
+                  systemLocale: localeName)
+              : virtual && groupValue == kPrivacyModeImplVirtualDisplay
+                  ? privacyDisplayResolution()
+                  : const SizedBox.shrink(),
+        ),
       ],
     );
   }
@@ -2305,7 +2322,8 @@ class _DisplayState extends State<_Display> {
     final saved = bind.mainGetOptionSync(key: key);
     return Row(children: [
       Expanded(child: Text('${translate("Virtual display")} · ${translate("Resolution")}')),
-      DropdownButton<String>(
+      Flexible(child: DropdownButton<String>(
+        isExpanded: true,
         value: choices.contains(saved) ? saved : '1920x1080',
         items: [
           for (final mode in choices)
@@ -2313,7 +2331,7 @@ class _DisplayState extends State<_Display> {
               value: mode,
               child: Text(mode == 'original'
                   ? translate('resolution_original_tip')
-                  : mode.replaceFirst('x', ' × ')),
+                  : mode.replaceFirst('x', ' × '), overflow: TextOverflow.ellipsis),
             ),
         ],
         onChanged: isOptionFixed(key) ? null : (value) async {
@@ -2321,7 +2339,7 @@ class _DisplayState extends State<_Display> {
           await bind.mainSetOption(key: key, value: value);
           if (mounted) setState(() {});
         },
-      ),
+      )),
     ]).marginOnly(left: _kContentHMargin);
   }
 

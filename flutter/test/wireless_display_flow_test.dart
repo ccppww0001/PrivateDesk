@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
+import 'package:flutter_hbb/common/widgets/toolbar.dart' show TToggleMenu;
+import 'package:flutter_hbb/mobile/widgets/dialog.dart' show setPrivacyModeDialog;
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/mobile/widgets/wireless_display.dart';
 import 'package:flutter_hbb/models/model.dart';
@@ -14,6 +16,9 @@ final _id = UuidValue('00000000-0000-4000-8000-000000000001');
 
 class _Binding extends Fake implements RustdeskImpl {
   final requests = <Map<String, dynamic>>[];
+  @override
+  String translate({required String name, required String locale, dynamic hint}) =>
+      name;
   @override
   String mainGetLocalOption({required String key, dynamic hint}) => 'en';
   @override
@@ -40,15 +45,57 @@ class _Session extends Fake implements FFI {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('隐私模式按主机状态更新，选择后仅关闭当前面板', (tester) async {
+    platformFFI.setBindingForTesting(_Binding());
+    final overlay = OverlayKeyState();
+    final manager = OverlayDialogManager()..setOverlayState(overlay);
+    await tester
+        .pumpWidget(MaterialApp(home: Scaffold(body: Overlay(key: overlay.key))));
+    PrivacyModeState.init('privacy-ui');
+    addTearDown(() => PrivacyModeState.delete('privacy-ui'));
+    final state = PrivacyModeState.find('privacy-ui');
+    final submitted = <bool?>[];
+    manager.show((_, close, context) => const Center(child: Text('Session notice')));
+    setPrivacyModeDialog(
+        manager,
+        () => [
+              TToggleMenu(
+                  child: const Text('Screen cover'),
+                  value: state.value == 'cover',
+                  onChanged: submitted.add),
+              TToggleMenu(
+                  child: const Text('Virtual screen'),
+                  value: state.value == 'virtual',
+                  onChanged: null),
+            ]);
+    await tester.pumpAndSettle();
+    state.value = 'cover';
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Screen cover'))
+            .value,
+        isTrue);
+    await tester.tap(find.text('Virtual screen'));
+    await tester.pumpAndSettle();
+    expect(submitted, isEmpty);
+    await tester.tap(find.text('Screen cover'));
+    await tester.pumpAndSettle();
+    expect(submitted, [false]);
+    expect(find.text('Screen cover'), findsNothing);
+    expect(find.text('Session notice'), findsOneWidget);
+    manager.dismissAll();
+    await tester.pump();
+  });
+
   for (final size in [const Size(430, 900), const Size(900, 430)]) {
     testWidgets('wireless display flow on $size', (tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final panel = size.width < size.height
-          ? const Size(1600, 2560)
-          : const Size(2560, 1600);
+      final panel =
+          size.width < size.height ? const Size(1600, 2560) : const Size(2560, 1600);
       tester.view.display.size = panel;
       tester.view.display.refreshRate = 120;
       addTearDown(tester.view.display.reset);
@@ -83,6 +130,7 @@ void main() {
         final finder = find.text(text).last;
         await tester.ensureVisible(finder);
         await tester.pump(const Duration(milliseconds: 200));
+        expect(finder.hitTestable(), findsOneWidget, reason: text);
         await tester.tap(finder);
         await tester.pump(const Duration(milliseconds: 200));
       }
@@ -119,23 +167,43 @@ void main() {
       ack({...inactive, 'custom': false});
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.textContaining('advanced driver is unavailable'), findsOneWidget);
-      expect(tester.widget<ElevatedButton>(
-          find.widgetWithText(ElevatedButton, 'Extend desktop')).onPressed, isNull);
+      expect(
+          tester
+              .widget<ElevatedButton>(
+                  find.widgetWithText(ElevatedButton, 'Extend desktop'))
+              .onPressed,
+          isNull);
       ack({...inactive, 'custom': true});
       await tester.pump(const Duration(milliseconds: 200));
       await click('Custom display mode');
       await click('Use local display settings');
+      // 横屏键盘出现后仍可编辑，收起键盘时不丢失焦点对应的内容。
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
       await tester.enterText(find.widgetWithText(TextField, 'Width'), '2222');
       await tester.enterText(find.widgetWithText(TextField, 'Height'), '1334');
       await tester.enterText(find.widgetWithText(TextField, 'Refresh rate'), '100');
-      await tester.pump(const Duration(milliseconds: 200));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
       await click('Extend desktop');
-      expect(binding.requests.last, {
-        'action': 'open',
-        'width': 2222,
-        'height': 1334,
-        'hz': 100
-      });
+      expect(binding.requests.last,
+          {'action': 'open', 'width': 2222, 'height': 1334, 'hz': 100});
+      // 等待中禁止重复创建，失败时保留自定义输入供重试。
+      expect(find.text('Creating display…'), findsOneWidget);
+      expect(
+          tester
+              .widget<ElevatedButton>(
+                  find.widgetWithText(ElevatedButton, 'Extend desktop'))
+              .onPressed,
+          isNull);
+      ack({...inactive, 'custom': true, 'action': 'open', 'error': 'Disconnected'});
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('2222'), findsOneWidget);
+      expect(find.textContaining('Disconnected'), findsOneWidget);
+      await click('Extend desktop');
+      expect(binding.requests.last['width'], 2222);
       ack(active);
       await tester.pump(const Duration(milliseconds: 200));
       expect(selected, [1]);
@@ -153,8 +221,8 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'Width'), '100');
       await tester.pump();
       expect(find.textContaining('Width and height 640'), findsOneWidget);
-      final apply = tester.widget<TextButton>(
-          find.widgetWithText(TextButton, 'Apply'));
+      final apply =
+          tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Apply'));
       expect(apply.onPressed, isNull);
       await tester.enterText(find.widgetWithText(TextField, 'Width'), '2222');
       await tester.enterText(find.widgetWithText(TextField, 'Height'), '1334');
@@ -168,23 +236,26 @@ void main() {
         'hz': 100,
         'dpi': 100
       });
-      ack({...active, 'action': 'configure', 'index': 2,
-        'width': 2222, 'height': 1334, 'hz': 100});
+      ack({
+        ...active,
+        'action': 'configure',
+        'index': 2,
+        'width': 2222,
+        'height': 1334,
+        'hz': 100
+      });
       await tester.pump(const Duration(milliseconds: 200));
       expect(selected.last, 2);
       await click('Custom display mode');
       await click('Resolution and refresh rate');
+      await tester.pumpAndSettle();
+      expect(find.text('Close display').hitTestable(), findsOneWidget);
       await click('1280 × 720 · 120 Hz');
       await click('Windows scaling');
       await click('150%');
       await click('Apply');
-      expect(binding.requests.last, {
-        'action': 'configure',
-        'width': 1280,
-        'height': 720,
-        'hz': 120,
-        'dpi': 150
-      });
+      expect(binding.requests.last,
+          {'action': 'configure', 'width': 1280, 'height': 720, 'hz': 120, 'dpi': 150});
       ack({
         ...active,
         'action': 'configure',

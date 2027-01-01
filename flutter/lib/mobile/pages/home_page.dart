@@ -5,6 +5,7 @@ import 'package:flutter_hbb/web/settings_page.dart';
 import 'package:get/get.dart';
 import '../../common.dart';
 import '../../common/widgets/chat_page.dart';
+import '../../common/widgets/panel_entrance.dart';
 import '../../models/platform_model.dart';
 import '../../models/state_model.dart';
 import 'connection_page.dart';
@@ -26,6 +27,7 @@ class HomePage extends StatefulWidget {
 
 class HomePageState extends State<HomePage> {
   var _selectedIndex = 0;
+  double _slide = 0;
   int get selectedIndex => _selectedIndex;
   final List<PageShape> _pages = [];
   int _chatPageTabIndex = -1;
@@ -34,8 +36,11 @@ class HomePageState extends State<HomePage> {
       : false; // change this when ios have chat page
 
   void refreshPages() {
+    final current = _pages[_selectedIndex].runtimeType;
     setState(() {
       initPages();
+      final index = _pages.indexWhere((page) => page.runtimeType == current);
+      _selectedIndex = index < 0 ? 0 : index;
     });
   }
 
@@ -47,6 +52,7 @@ class HomePageState extends State<HomePage> {
 
   void initPages() {
     _pages.clear();
+    _chatPageTabIndex = -1;
     if (!bind.isIncomingOnly()) {
       _pages.add(ConnectionPage(
         appBarActions: [],
@@ -59,14 +65,26 @@ class HomePageState extends State<HomePage> {
     _pages.add(SettingsPage());
   }
 
+  void _selectTab(int index) {
+    if (_selectedIndex == index) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _slide = index > _selectedIndex ? 12 : -12;
+      _selectedIndex = index;
+    });
+    if (isChatPageCurrentTab) {
+      gFFI.chatModel.hideChatIconOverlay();
+      gFFI.chatModel.hideChatWindowOverlay();
+      gFFI.chatModel.mobileClearClientUnread(gFFI.chatModel.currentKey.connId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return WillPopScope(
         onWillPop: () async {
           if (_selectedIndex != 0) {
-            setState(() {
-              _selectedIndex = 0;
-            });
+            _selectTab(0);
           } else {
             return true;
           }
@@ -79,7 +97,7 @@ class HomePageState extends State<HomePage> {
             title: appTitle(),
             actions: _pages.elementAt(_selectedIndex).appBarActions,
           ),
-          bottomNavigationBar: BottomNavigationBar(
+          bottomNavigationBar: _pages.length < 2 ? null : BottomNavigationBar(
             key: navigationBarKey,
             items: _pages
                 .map((page) =>
@@ -94,20 +112,13 @@ class HomePageState extends State<HomePage> {
                 ? Colors.white
                 : MyTheme.accent,
             unselectedItemColor: MyTheme.darkGray,
-            onTap: (index) => setState(() {
-              // close chat overlay when go chat page
-              if (_selectedIndex != index) {
-                _selectedIndex = index;
-                if (isChatPageCurrentTab) {
-                  gFFI.chatModel.hideChatIconOverlay();
-                  gFFI.chatModel.hideChatWindowOverlay();
-                  gFFI.chatModel.mobileClearClientUnread(
-                      gFFI.chatModel.currentKey.connId);
-                }
-              }
-            }),
+            onTap: _selectTab,
           ),
-          body: _pages.elementAt(_selectedIndex),
+          body: PanelEntrance(
+            key: PageStorageKey(_pages[_selectedIndex].runtimeType),
+            offset: Offset(_slide, 0),
+            child: _pages[_selectedIndex],
+          ),
         ));
   }
 
@@ -137,9 +148,11 @@ class HomePageState extends State<HomePage> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
+                  Flexible(child: Text(
                     "${currentUser.firstName}   ${currentUser.id}",
-                  ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  )),
                   if (connected)
                     Container(
                       width: 10,

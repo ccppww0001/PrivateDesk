@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/api_server_warning.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
+import 'package:flutter_hbb/common/widgets/panel_entrance.dart';
 import 'package:get/get.dart';
 
 import '../../common.dart';
@@ -250,26 +251,34 @@ TextFormField serverSettingsTextFormField({
   );
 }
 
-void setPrivacyModeDialog(
+Future<void> setPrivacyModeDialog(
   OverlayDialogManager dialogManager,
-  List<TToggleMenu> privacyModeList,
-  RxString privacyModeState,
+  List<TToggleMenu> Function() privacyModeList,
 ) async {
-  dialogManager.dismissAll();
-  dialogManager.show((setState, close, context) {
-    return CustomAlertDialog(
+  await dialogManager.show((setState, close, context) {
+    return PanelEntrance(child: CustomAlertDialog(
       title: Text(translate('Privacy mode')),
-      content: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: privacyModeList
-              .map((value) => CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    visualDensity: VisualDensity.compact,
-                    title: value.child,
-                    value: value.value,
-                    onChanged: value.onChanged,
-                  ))
-              .toList()),
-    );
+      onCancel: close,
+      content: Obx(() {
+        // 每次状态回执后重新生成选项，显示被控端确认的状态。
+        final choices = privacyModeList();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final choice in choices)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: choice.child,
+                value: choice.value,
+                onChanged: choice.onChanged == null ? null : (next) {
+                  close();
+                  choice.onChanged?.call(next);
+                },
+              ),
+          ],
+        );
+      }),
+      actions: [TextButton(onPressed: close, child: Text(translate('Close')))],
+    ));
   }, backDismiss: true, clickMaskDismiss: true);
 }

@@ -2000,8 +2000,13 @@ void showOptions(
         contentPadding: EdgeInsets.zero,
         visualDensity: VisualDensity.compact,
         title: Text(translate('Privacy mode')),
-        onTap: () => setPrivacyModeDialog(
-            dialogManager, privacyModeList, privacyModeState),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () {
+          close();
+          setPrivacyModeDialog(dialogManager,
+              () => toolbarPrivacyMode(privacyModeState, context, id, gFFI))
+              .whenComplete(() => _disableAndroidSoftKeyboard());
+        },
       );
     }
 

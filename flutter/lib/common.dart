@@ -774,7 +774,8 @@ Future<void> windowOnTop(int? id) async {
   }
 }
 
-typedef DialogBuilder = CustomAlertDialog Function(
+// 会话弹窗也可以是带进场动画和独立滚动区的面板，仍由原来的覆盖层管理。
+typedef DialogBuilder = Widget Function(
     StateSetter setState, void Function([dynamic]) close, BuildContext context);
 
 class Dialog<T> {

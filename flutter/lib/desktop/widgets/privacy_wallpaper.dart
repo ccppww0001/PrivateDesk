@@ -141,15 +141,31 @@ class _PrivacyWallpaperState extends State<PrivacyWallpaper> {
     final zh = (lang.isEmpty || lang == 'default' ? widget.systemLocale : lang)
         .toLowerCase()
         .startsWith('zh');
+    final motion = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero : const Duration(milliseconds: 160);
     return Padding(
       padding: const EdgeInsets.only(left: 15, top: 6, bottom: 4),
       child: Row(children: [
         SizedBox(
             width: 128,
             height: 72,
-            child: ColoredBox(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: ColoredBox(
                 color: Colors.black,
-                child: RawImage(image: preview, fit: BoxFit.contain))),
+                child: Stack(fit: StackFit.expand, children: [
+                  AnimatedOpacity(
+                    opacity: busy ? .5 : 1,
+                    duration: motion,
+                    child: RawImage(image: preview, fit: BoxFit.contain),
+                  ),
+                  if (busy) const Center(child: SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )),
+                ]),
+              ),
+            )),
         const SizedBox(width: 16),
         Expanded(
             child:

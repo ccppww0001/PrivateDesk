@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart' show CustomAlertDialog;
+import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common.dart' show isAndroid;
 import 'package:flutter_hbb/common/shared_state.dart';
+import 'package:flutter_hbb/common/widgets/panel_entrance.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/android_quality_monitor.dart';
 import 'package:flutter_hbb/models/model.dart';
@@ -60,15 +62,23 @@ Widget wirelessDisplayEntry(
     contentPadding: EdgeInsets.zero,
     visualDensity: VisualDensity.compact,
     title: Text(title),
+    trailing: const Icon(Icons.chevron_right),
     onTap: () {
       closeMenu();
-      ffi.dialogManager.show((_, close, context) => CustomAlertDialog(
-            title: Text(title),
-            content: WirelessDisplayDialog(
-                ffi: ffi, onDismiss: close, onSelectDisplay: select),
-          ));
+      showWirelessDisplay(ffi, select);
     },
   );
+}
+
+void showWirelessDisplay(FFI ffi, Future<void> Function(int) select) {
+  ffi.dialogManager.show(
+      (_, close, context) => PanelEntrance(
+              child: WirelessDisplayDialog(
+            ffi: ffi,
+            onDismiss: close,
+            onSelectDisplay: select,
+          )),
+      backDismiss: true);
 }
 
 class WirelessDisplayDialog extends StatefulWidget {
@@ -91,7 +101,11 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
   static const _timeout = Duration(seconds: 35);
   Timer? _requestTimeout;
   String? _pending;
-  bool get _busy => _pending != null;
+  bool _switching = false;
+  bool get _busy => _pending != null || _switching;
+  Duration get _motion => MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 160);
   String? _expanded;
   final _width = TextEditingController();
   final _height = TextEditingController();
@@ -102,9 +116,16 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     final w = int.tryParse(_width.text);
     final h = int.tryParse(_height.text);
     final hz = int.tryParse(_hz.text);
-    if (w == null || h == null || hz == null ||
-        w < 640 || w > 7680 || h < 640 || h > 7680 ||
-        w * h > 33177600 || hz < 24 || hz > 240) return null;
+    if (w == null ||
+        h == null ||
+        hz == null ||
+        w < 640 ||
+        w > 7680 ||
+        h < 640 ||
+        h > 7680 ||
+        w * h > 33177600 ||
+        hz < 24 ||
+        hz > 240) return null;
     return WirelessDisplayMode(w, h, hz);
   }
 
@@ -118,12 +139,12 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
 
   bool _timedOut = false;
   String? _requestError;
-  Object? _lastScreen;
+  Map<String, dynamic> _screen = const {};
   String _modeValue = '';
   int? _dpi;
 
   bool get _chinese => androidSessionChinese;
-  Map<String, dynamic> get _screen {
+  Map<String, dynamic> get _latest {
     final value = widget.ffi.ffiModel.pi.platformAdditions['pd_screen'];
     return value is Map<String, dynamic> ? value : const {};
   }
@@ -131,17 +152,20 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
   @override
   void initState() {
     super.initState();
-    final screen = _screen;
-    _lastScreen = screen;
-    _dpi = int.tryParse('${screen['dpi'] ?? ''}');
+    _screen = _latest;
+    _dpi = int.tryParse('${_screen['dpi'] ?? ''}');
     widget.ffi.ffiModel.addListener(_onScreenUpdate);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_send('status'));
+      if (!mounted) return;
+      // 父菜单关闭后会恢复远程键盘模式，在新面板就绪时再允许本机输入。
+      if (isAndroid) widget.ffi.invokeMethod('enable_soft_keyboard', true);
+      unawaited(_send('status'));
     });
   }
 
   @override
   void dispose() {
+    if (isAndroid) widget.ffi.invokeMethod('enable_soft_keyboard', false);
     _width.dispose();
     _height.dispose();
     _hz.dispose();
@@ -150,42 +174,61 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     super.dispose();
   }
 
+  void _useLocal() {
+    final local = _local;
+    _width.text = '${local.width}';
+    _height.text = '${local.height}';
+    _hz.text = '${local.hz > 0 ? local.hz : 60}';
+  }
+
+  Future<void> _select(int index, {bool dismiss = false}) async {
+    if (_busy || index < 0) return;
+    setState(() => _switching = true);
+    try {
+      await widget.onSelectDisplay(index);
+      if (mounted && dismiss) widget.onDismiss();
+    } catch (e) {
+      if (mounted) setState(() => _requestError = e.toString());
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
+  }
+
   void _onScreenUpdate() {
-    final screen = _screen;
-    // 每份回执都独立解析，忽略其他通知，同时允许相同的刷新结果。
-    if (identical(screen, _lastScreen)) return;
-    _lastScreen = screen;
-    if (_busy && screen['action'] != _pending) return;
+    final screen = _latest;
+    if (!mounted || identical(screen, _screen)) return;
+    // 不让其他操作的迟到回执覆盖正在编辑的参数。
+    final action = _pending;
+    if (action != null && screen['action'] != action) return;
+    _screen = screen;
+    final active = screen['active'] == true;
     final index = screen['index'];
-    // 自定义模式可能重建设备，重新选择主机本次返回的显示器。
-    if ((_pending == 'open' || (_pending == 'configure' && screen['custom'] == true)) &&
-        screen['action'] == _pending &&
-        screen['active'] == true &&
-        screen['error'] == null &&
-        index is int &&
-        index >= 0) {
-      unawaited(widget.onSelectDisplay(index));
-    }
-    _modeValue = "${screen['width']}x${screen['height']}@${screen['hz']}";
-    if (screen['active'] != true || screen['custom'] != true) _custom = false;
-    if (screen['active'] != true && screen['custom'] == true) {
-      final local = _local;
-      _width.text = '${local.width}';
-      _height.text = '${local.height}';
-      _hz.text = '${local.hz > 0 ? local.hz : 60}';
-    } else if (!_custom) {
-      _width.text = '${screen['width'] ?? ''}';
-      _height.text = '${screen['height'] ?? ''}';
-      _hz.text = '${screen['hz'] ?? ''}';
-    }
-    if (!mounted) return;
+    final error = screen['error']?.toString();
+    _requestTimeout?.cancel();
     setState(() {
       _pending = null;
       _timedOut = false;
-      _requestTimeout?.cancel();
-      _requestError = screen['error']?.toString();
-      _dpi = int.tryParse('${screen['dpi'] ?? ''}') ?? _dpi;
+      _requestError = error;
+      if (error != null) return;
+      _modeValue = "${screen['width']}x${screen['height']}@${screen['hz']}";
+      _dpi = int.tryParse('${screen['dpi'] ?? ''}');
+      if (screen['custom'] != true || action == 'close') _custom = false;
+      if (!_custom && !active && screen['custom'] == true) {
+        _useLocal();
+      } else if (active && (!_custom || action == 'configure' || action == 'open')) {
+        _width.text = '${screen['width']}';
+        _height.text = '${screen['height']}';
+        _hz.text = '${screen['hz']}';
+      }
     });
+    // 重建设备后，按本次回执重新绑定显示器。
+    if ((action == 'open' || (action == 'configure' && screen['custom'] == true)) &&
+        active &&
+        error == null &&
+        index is int &&
+        index >= 0) {
+      unawaited(_select(index));
+    }
   }
 
   bool get _canCreate {
@@ -198,25 +241,19 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
         PrivacyModeState.find(widget.ffi.id).value.isEmpty;
   }
 
-  Future<void> _send(String action,
-      {WirelessDisplayMode? mode, int? dpi}) async {
+  Future<void> _send(String action, {WirelessDisplayMode? mode, int? dpi}) async {
     if (_busy) return;
     if ((action == 'open' || action == 'configure') && !_canCreate) return;
+    FocusScope.of(context).unfocus();
     final payload = <String, dynamic>{'action': action};
-    if (action == 'open' &&
-        (_screen['fit'] == true || _screen['custom'] == true)) {
+    if (action == 'open' && (_screen['fit'] == true || _screen['custom'] == true)) {
       final local = _screen['custom'] == true && _custom ? _customMode : _local;
       if (local == null) return;
-      payload.addAll(
-          {'width': local.width, 'height': local.height, 'hz': local.hz});
+      payload.addAll({'width': local.width, 'height': local.height, 'hz': local.hz});
     }
     if (action == 'configure' && mode != null && dpi != null) {
-      payload.addAll({
-        'width': mode.width,
-        'height': mode.height,
-        'hz': mode.hz,
-        'dpi': dpi
-      });
+      payload.addAll(
+          {'width': mode.width, 'height': mode.height, 'hz': mode.hz, 'dpi': dpi});
     }
     setState(() {
       _pending = action;
@@ -226,7 +263,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     });
     _requestTimeout?.cancel();
     _requestTimeout = Timer(_timeout, () {
-      if (!mounted || !_busy) return;
+      if (!mounted || _pending != action) return;
       setState(() {
         _pending = null;
         _timedOut = true;
@@ -234,7 +271,12 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     });
     try {
       if (action == 'close' && _screen['primary'] is int) {
-        await widget.onSelectDisplay(_screen['primary'] as int);
+        try {
+          await widget.onSelectDisplay(_screen['primary'] as int);
+        } catch (e) {
+          // 主屏编号已变化时仍需通知主机释放本会话的副屏。
+          debugPrint('Primary display switch failed: $e');
+        }
       }
       await bind.sessionSetCommon(
         sessionId: widget.ffi.sessionId,
@@ -242,225 +284,373 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
         value: jsonEncode(payload),
       );
     } catch (e) {
+      if (!mounted || _pending != action) return;
       _requestTimeout?.cancel();
-      if (mounted) {
-        setState(() {
-          _pending = null;
-          _requestError = e.toString();
-        });
-      }
+      setState(() {
+        _pending = null;
+        _requestError = e.toString();
+      });
     }
   }
 
   // 会话弹窗由 OverlayEntry 承载，导航器的下拉路由会落在遮罩后面。
   // 将参数列表直接展开到当前弹窗，沿用同一滚动区域和命中测试。
-  Widget _choice(String label, String value, Map<String, String> items,
-      bool enabled, ValueChanged<String> select) {
+  Widget _choice(String label, String value, Map<String, String> items, bool enabled,
+      ValueChanged<String> select) {
     final open = _expanded == label;
     return Column(mainAxisSize: MainAxisSize.min, children: [
-      ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(label),
-          subtitle: Text(items[value] ?? value),
-          trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
-          onTap: enabled
-              ? () => setState(() => _expanded = open ? null : label)
-              : null),
-      if (open)
-        for (final item in items.entries)
-          RadioListTile<String>(
-              dense: true,
+      Builder(
+          builder: (tileContext) => ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(item.value),
-              value: item.key,
-              groupValue: value,
-              onChanged: enabled
-                  ? (next) => setState(() {
-                        if (next != null) select(next);
-                        _expanded = null;
-                      })
-                  : null),
+              title: Text(label),
+              subtitle: Text(items[value] ?? value),
+              enabled: enabled,
+              trailing: AnimatedRotation(
+                turns: open ? .5 : 0,
+                duration: _motion,
+                child: const Icon(Icons.expand_more),
+              ),
+              onTap: !enabled
+                  ? null
+                  : () {
+                      setState(() => _expanded = open ? null : label);
+                      if (open) return;
+                      // 先排出完整列表再滚动。横屏时若按动画中间高度计算，下方选项会被操作栏挡住。
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (!tileContext.mounted || _expanded != label) return;
+                        Scrollable.ensureVisible(tileContext,
+                            duration: _motion, curve: Curves.easeOutCubic);
+                      });
+                    })),
+      if (open)
+        PanelEntrance(
+          offset: Offset.zero,
+          child: Column(children: [
+            for (final item in items.entries)
+              RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(item.value),
+                  value: item.key,
+                  groupValue: value,
+                  onChanged: enabled
+                      ? (next) => setState(() {
+                            if (next != null) select(next);
+                            _expanded = null;
+                          })
+                      : null),
+          ]),
+        ),
+    ]);
+  }
+
+  String get _progress => switch (_switching ? 'select' : _pending) {
+        'open' => _chinese ? '正在创建副屏…' : 'Creating display…',
+        'configure' => _chinese ? '正在应用显示参数…' : 'Applying settings…',
+        'close' => _chinese ? '正在恢复主屏…' : 'Restoring desktop…',
+        'select' => _chinese ? '正在切换画面…' : 'Switching displays…',
+        _ => _chinese ? '正在读取显示状态…' : 'Checking displays…',
+      };
+
+  Widget _displayInfo(IconData icon, String label, String details) {
+    final theme = Theme.of(context);
+    return Row(children: [
+      Icon(icon, color: theme.colorScheme.primary, size: 23),
+      const SizedBox(width: 12),
+      Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: theme.textTheme.labelLarge),
+        Text(details, style: theme.textTheme.bodyLarge),
+      ])),
+    ]);
+  }
+
+  Widget _editor(bool enabled) {
+    final fields = [
+      (_width, _chinese ? '宽度' : 'Width'),
+      (_height, _chinese ? '高度' : 'Height'),
+      (_hz, _chinese ? '刷新率' : 'Refresh rate'),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: enabled ? () => setState(_useLocal) : null,
+            icon: const Icon(Icons.screen_rotation_outlined, size: 18),
+            label: Text(_chinese ? '使用本机屏幕参数' : 'Use local display settings'),
+          )),
+      const SizedBox(height: 8),
+      LayoutBuilder(builder: (context, bounds) {
+        final narrow =
+            bounds.maxWidth < 315 || MediaQuery.textScalerOf(context).scale(14) > 17;
+        return Wrap(spacing: 8, runSpacing: 12, children: [
+          for (final field in fields)
+            SizedBox(
+              width: narrow ? bounds.maxWidth : (bounds.maxWidth - 16) / 3,
+              child: TextField(
+                controller: field.$1,
+                enabled: enabled,
+                keyboardType: TextInputType.number,
+                textInputAction:
+                    field.$1 == _hz ? TextInputAction.done : TextInputAction.next,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                  labelText: field.$2,
+                  suffixText: field.$1 == _hz ? 'Hz' : 'px',
+                  contentPadding:
+                      const EdgeInsets.symmetric(vertical: 15, horizontal: 9),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+        ]);
+      }),
+      if (_customMode == null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+              _chinese
+                  ? '宽高范围 640–7680，总像素不超过 33177600，刷新率范围 24–240 Hz。'
+                  : 'Width and height 640–7680, up to 33177600 pixels, refresh rate 24–240 Hz.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ),
     ]);
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final local = _local;
     final screen = _screen;
     final modes = WirelessDisplayMode.parse(screen['modes']);
     final scales = wirelessDisplayScales(screen['scales']);
-    WirelessDisplayMode? selectedMode;
-    for (final mode in modes) {
-      if (mode.value == _modeValue) selectedMode = mode;
-    }
-    selectedMode ??= modes.isEmpty ? null : modes.first;
-    final selectedDpi =
-        scales.contains(_dpi) ? _dpi : (scales.isEmpty ? null : scales.first);
+    final selectedMode = modes.where((mode) => mode.value == _modeValue).firstOrNull ??
+        modes.firstOrNull;
+    final selectedDpi = scales.contains(_dpi) ? _dpi : scales.firstOrNull;
     final active = screen['active'] == true;
+    final custom = screen['custom'] == true;
     final appEnabled = _canCreate && !_busy;
-    final index = screen['index'] is int ? screen['index'] as int : -1;
-    return SizedBox(
-        width: 380,
-        child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_busy) const LinearProgressIndicator(),
-              Text(
-                  "${_chinese ? '本机屏幕' : 'Local display'}  ${local.width} × ${local.height}${local.hz > 0 ? ' · ${local.hz} Hz' : ''}"),
-              if (!active && !_busy && screen['custom'] != false)
-                Text(screen['custom'] == true
-                    ? (_chinese
-                        ? '默认使用本机屏幕参数，也可以自定义分辨率和刷新率。'
-                        : 'Use this display or choose a custom resolution and refresh rate.')
-                    : screen['fit'] == true
-                    ? (_chinese
-                        ? '优先匹配本机屏幕，驱动不支持时选用最接近的可用模式。'
-                        : 'Use the closest mode the driver supports.')
-                    : (_chinese
-                        ? '旧版被控端按默认分辨率创建，请更新两端以自动匹配。'
-                        : 'Update the host for automatic matching.')),
-              if (active && index >= 0)
-                Text(
-                    "${_chinese ? '副屏' : 'Display'} ${index + 1}  ${screen['width']} × ${screen['height']} · ${screen['hz']} Hz"),
-              if (!active && screen['custom'] == false)
-                Text(_chinese
+    final index = int.tryParse('${screen['index']}') ?? -1;
+    final primary = int.tryParse('${screen['primary']}') ?? -1;
+    final localMode =
+        '${local.width} × ${local.height}${local.hz > 0 ? ' · ${local.hz} Hz' : ''}';
+
+    final header = Row(children: [
+      Expanded(
+          child: Text(_chinese ? '无线副屏' : 'Wireless display',
+              style: theme.textTheme.titleLarge,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis)),
+      IconButton(
+          tooltip: _chinese ? '刷新' : 'Refresh',
+          icon: const Icon(Icons.refresh_rounded),
+          onPressed: _busy ? null : () => _send('status')),
+      TextButton(
+          onPressed: _busy && _pending != 'status' ? null : widget.onDismiss,
+          child: Text(_chinese ? '关闭' : 'Done')),
+    ]);
+
+    final actions =
+        Wrap(alignment: WrapAlignment.end, spacing: 10, runSpacing: 6, children: [
+      if (!active)
+        ElevatedButton(
+          onPressed: appEnabled &&
+                  screen['custom'] != false &&
+                  (!_custom || _customMode != null)
+              ? () => _send('open')
+              : null,
+          child: Text(_chinese ? '创建副屏' : 'Extend desktop'),
+        )
+      else ...[
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: colors.error),
+          onPressed: _busy ? null : () => _send('close'),
+          child: Text(_chinese ? '结束副屏' : 'Close display'),
+        ),
+        ElevatedButton(
+          onPressed:
+              appEnabled && (_custom ? _customMode != null : selectedMode != null)
+                  ? () => _send('configure',
+                      mode: _custom ? _customMode : selectedMode, dpi: selectedDpi ?? 0)
+                  : null,
+          child: Text(_chinese ? '应用' : 'Apply'),
+        ),
+      ],
+    ]);
+
+    final message = _timedOut
+        ? (_chinese ? '等待超时，可以重试。' : 'Timed out. You can retry.')
+        : _requestError != null
+            ? '${_chinese ? '操作失败' : 'Operation failed'}: $_requestError'
+            : !active && screen['custom'] == false
+                ? (_chinese
                     ? '高级驱动未就绪，请在被控端重新安装并勾选驱动。'
-                    : 'The advanced driver is unavailable. Reinstall on the host and select the driver.'),
-              if (screen['custom'] == true) ...[
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(_chinese ? '自定义显示参数' : 'Custom display mode'),
-                  value: _custom,
-                  onChanged: appEnabled ? (v) => setState(() => _custom = v) : null,
-                ),
-                if (_custom) ...[
-                  TextButton(
-                    onPressed: appEnabled ? () => setState(() {
-                      _width.text = '${local.width}';
-                      _height.text = '${local.height}';
-                      _hz.text = '${local.hz}';
-                    }) : null,
-                    child: Text(_chinese ? '使用本机屏幕参数' : 'Use local display settings'),
-                  ),
-                  Row(children: [
-                    for (final field in [
-                      (_width, _chinese ? '宽度' : 'Width'),
-                      (_height, _chinese ? '高度' : 'Height'),
-                      (_hz, _chinese ? '刷新率' : 'Refresh rate'),
-                    ])
-                      Expanded(child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: TextField(
-                          controller: field.$1,
-                          enabled: appEnabled,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(labelText: field.$2),
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      )),
-                  ]),
-                  if (_customMode == null)
-                    Text(_chinese
-                        ? '宽高范围 640–7680，总像素不超过 33177600，刷新率范围 24–240 Hz。'
-                        : 'Width and height 640–7680, up to 33177600 pixels, refresh rate 24–240 Hz.'),
+                    : 'The advanced driver is unavailable. Reinstall on the host and select the driver.')
+                : !_canCreate
+                    ? (PrivacyModeState.find(widget.ffi.id).value.isNotEmpty
+                        ? (_chinese ? '请先退出隐私模式。' : 'Exit privacy mode first.')
+                        : (_chinese
+                            ? '需要被控端允许键鼠操作。'
+                            : 'Keyboard and mouse control is required.'))
+                    : null;
+
+    final settings = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+              color: colors.primary.withOpacity(.07),
+              borderRadius: BorderRadius.circular(12)),
+          child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(children: [
+                _displayInfo(Icons.devices_rounded, _chinese ? '本机屏幕' : 'Local display',
+                    localMode),
+                if (active && index >= 0 && screen['width'] != null) ...[
+                  const Divider(height: 22),
+                  _displayInfo(
+                      Icons.desktop_windows_outlined,
+                      '${_chinese ? '副屏' : 'Display'} ${index + 1}',
+                      "${screen['width']} × ${screen['height']} · ${screen['hz']} Hz"),
                 ],
-              ],
-              if (active && selectedMode != null && !_custom) ...[
-                _choice(
-                    _chinese ? '分辨率与刷新率' : 'Resolution and refresh rate',
-                    selectedMode.value,
-                    {
-                      for (final mode in modes)
-                        mode.value:
-                            '${mode.width} × ${mode.height} · ${mode.hz} Hz'
-                    },
-                    appEnabled,
-                    (value) => _modeValue = value),
-                if (local.hz > 0 && modes.every((m) => m.hz < local.hz))
-                  Text(_chinese
-                      ? '虚拟显示驱动最高提供 ${modes.map((m) => m.hz).reduce((a, b) => a > b ? a : b)} Hz。'
-                      : 'The virtual driver limits the refresh rate.'),
-              ],
-              if (selectedDpi != null)
-                _choice(
-                    _chinese ? 'Windows 缩放' : 'Windows scaling',
-                    '$selectedDpi',
-                    {for (final scale in scales) '$scale': '$scale%'},
-                    appEnabled,
-                    (value) => _dpi = int.parse(value)),
-              if (_requestError != null || screen['error'] != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                      '${_chinese ? '操作失败' : 'Operation failed'}: ${_requestError ?? screen['error']}'),
-                ),
-              if (_timedOut)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                      _chinese ? '等待超时，可以重试。' : 'Timed out. You can retry.'),
-                ),
-              if (!_canCreate)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(_chinese
-                      ? '当前会话不满足创建条件。'
-                      : 'This session cannot create a display now.'),
-                ),
-              const SizedBox(height: 12),
-              Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
-                TextButton(
-                  onPressed: _busy ? null : () => _send('status'),
-                  child: Text(_chinese ? '刷新' : 'Refresh'),
-                ),
-                if (!active)
-                  ElevatedButton(
-                    onPressed: appEnabled && screen['custom'] != false &&
-                            (!_custom || _customMode != null)
-                        ? () => _send('open')
-                        : null,
-                    child: Text(_chinese ? '创建副屏' : 'Extend desktop'),
-                  )
-                else ...[
-                  TextButton(
-                    onPressed: appEnabled && (_custom ? _customMode != null : selectedMode != null)
-                        ? () => _send('configure',
-                            mode: _custom ? _customMode : selectedMode, dpi: selectedDpi ?? 0)
-                        : null,
-                    child: Text(_chinese ? '应用' : 'Apply'),
-                  ),
-                  if (index >= 0)
-                    OutlinedButton(
-                        onPressed: _busy
-                            ? null
-                            : () async {
-                                await widget.onSelectDisplay(index);
-                                if (mounted) widget.onDismiss();
-                              },
-                        child: Text(_chinese ? '切到副屏' : 'Show display')),
-                  if (screen['primary'] != null)
-                    TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () {
-                              final primary =
-                                  int.tryParse('${screen['primary']}');
-                              if (primary != null)
-                                unawaited(widget.onSelectDisplay(primary));
-                            },
-                      child: Text(_chinese ? '切回主屏' : 'Switch to primary'),
-                    ),
-                  TextButton(
-                    onPressed: _busy ? null : () => _send('close'),
-                    child: Text(_chinese ? '结束副屏' : 'Close display'),
-                  ),
-                ],
-                TextButton(
-                  onPressed: _busy ? null : widget.onDismiss,
-                  child: Text(_chinese ? '关闭' : 'Done'),
-                ),
-              ]),
-            ]));
+              ])),
+        ),
+        if (active)
+          Wrap(spacing: 6, alignment: WrapAlignment.spaceBetween, children: [
+            if (primary >= 0)
+              TextButton(
+                  onPressed: _busy ? null : () => _select(primary, dismiss: true),
+                  child: Text(_chinese ? '切回主屏' : 'Switch to primary')),
+            if (index >= 0)
+              TextButton(
+                  onPressed: _busy ? null : () => _select(index, dismiss: true),
+                  child: Text(_chinese ? '切到副屏' : 'Show display')),
+          ]),
+        if (!_busy && !active && !custom && screen['custom'] == null)
+          Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(screen['fit'] == true
+                  ? (_chinese
+                      ? '旧版被控端将选择最接近的显示模式。'
+                      : 'The older host selects the closest available mode.')
+                  : (_chinese
+                      ? '请更新被控端以自动匹配屏幕。'
+                      : 'Update the host for automatic matching.'))),
+        if (custom)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(_chinese ? '自定义显示参数' : 'Custom display mode'),
+            value: _custom,
+            onChanged: !appEnabled
+                ? null
+                : (v) {
+                    FocusScope.of(context).unfocus();
+                    setState(() {
+                      _custom = v;
+                      _expanded = null;
+                    });
+                  },
+          ),
+        if (custom && _custom)
+          PanelEntrance(child: _editor(appEnabled))
+        else if (active && selectedMode != null)
+          _choice(
+              _chinese ? '分辨率与刷新率' : 'Resolution and refresh rate',
+              selectedMode.value,
+              {
+                for (final mode in modes)
+                  mode.value: '${mode.width} × ${mode.height} · ${mode.hz} Hz'
+              },
+              appEnabled,
+              (value) => _modeValue = value),
+        if (active && selectedDpi != null)
+          _choice(
+              _chinese ? 'Windows 缩放' : 'Windows scaling',
+              '$selectedDpi',
+              {for (final scale in scales) '$scale': '$scale%'},
+              appEnabled,
+              (value) => _dpi = int.parse(value)),
+      ],
+    );
+
+    // 常规尺寸保持操作栏可见。横屏键盘挤压可用高度时，标题和按钮也可随内容滚动。
+    return SafeArea(
+        child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (!_busy) widget.onDismiss();
+        },
+      },
+      child: FocusScope(
+          autofocus: true,
+          child: Dialog(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            child: SizedBox(
+                width: 438,
+                child: LayoutBuilder(builder: (context, bounds) {
+                  final compact = bounds.maxHeight < 270 ||
+                      bounds.maxWidth < 300 ||
+                      message != null ||
+                      MediaQuery.textScalerOf(context).scale(14) > 19;
+                  final footer = Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Divider(height: 16),
+                        if (_busy || message != null)
+                          Semantics(
+                              liveRegion: true,
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: _busy
+                                    ? Row(children: [
+                                        const SizedBox.square(
+                                            dimension: 16,
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2)),
+                                        const SizedBox(width: 10),
+                                        Expanded(child: Text(_progress)),
+                                      ])
+                                    : Text(message!,
+                                        style: TextStyle(color: colors.error)),
+                              )),
+                        actions,
+                      ]);
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (!compact) header,
+                          Flexible(
+                            key: const ValueKey('display-settings'),
+                            child: SingleChildScrollView(
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (compact) header,
+                                    Padding(
+                                        key: const ValueKey('parameters'),
+                                        padding: const EdgeInsets.only(top: 8),
+                                        child: settings),
+                                    if (compact) footer,
+                                  ]),
+                            ),
+                          ),
+                          if (!compact) footer,
+                        ]),
+                  );
+                })),
+          )),
+    ));
   }
 }

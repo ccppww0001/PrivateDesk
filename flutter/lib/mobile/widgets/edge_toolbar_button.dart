@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../common/widgets/panel_entrance.dart';
 
 class AndroidSessionToolbar extends StatelessWidget {
   const AndroidSessionToolbar({
@@ -15,28 +16,31 @@ class AndroidSessionToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 异步按钮尚未就绪时，空占位会占满交叉轴。限制工具栏厚度，避免遮住整张远程画面。
-    return Material(
-      color: color,
-      child: SafeArea(
-        top: right,
-        left: !right,
-        child: SizedBox(
-          width: right ? kMinInteractiveDimension : null,
-          height: right ? null : kMinInteractiveDimension,
-          child: LayoutBuilder(builder: (_, bounds) {
-            return SingleChildScrollView(
-              scrollDirection: right ? Axis.vertical : Axis.horizontal,
-              child: ConstrainedBox(
-                constraints: right
-                    ? BoxConstraints(minHeight: bounds.maxHeight)
-                    : BoxConstraints(minWidth: bounds.maxWidth),
-                child: child,
-              ),
-            );
-          }),
-        ),
-      ),
-    );
+    // 只移动工具栏，不缩放远端视频画布或改变触控坐标。
+    return PanelEntrance(
+        offset: right ? const Offset(12, 0) : const Offset(0, 12),
+        child: Material(
+          color: color,
+          child: SafeArea(
+            top: right,
+            left: !right,
+            child: SizedBox(
+              width: right ? kMinInteractiveDimension : null,
+              height: right ? null : kMinInteractiveDimension,
+              child: LayoutBuilder(builder: (_, bounds) {
+                return SingleChildScrollView(
+                  scrollDirection: right ? Axis.vertical : Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: right
+                        ? BoxConstraints(minHeight: bounds.maxHeight)
+                        : BoxConstraints(minWidth: bounds.maxWidth),
+                    child: child,
+                  ),
+                );
+              }),
+            ),
+          ),
+        ));
   }
 }
 
@@ -59,6 +63,7 @@ class EdgeToolbarButton extends StatefulWidget {
 class _EdgeToolbarButtonState extends State<EdgeToolbarButton> {
   // 用相对位置记录停靠点，旋转或改变可用区域后仍贴在原边缘。
   late Alignment position = widget.initialEdge;
+  bool dragging = false;
 
   @override
   Widget build(BuildContext context) {
@@ -70,24 +75,27 @@ class _EdgeToolbarButtonState extends State<EdgeToolbarButton> {
         final y = position.y;
         final horizontal = (1 - x.abs()) * width < (1 - y.abs()) * height;
         setState(() {
-          position = horizontal
-              ? Alignment(x < 0 ? -1 : 1, y)
-              : Alignment(x, y < 0 ? -1 : 1);
+          dragging = false;
+          position =
+              horizontal ? Alignment(x < 0 ? -1 : 1, y) : Alignment(x, y < 0 ? -1 : 1);
         });
         widget.onDock(position);
       }
 
-      return Align(
+      return AnimatedAlign(
         alignment: position,
+        duration: dragging || MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onPanUpdate: (details) {
             if (width <= 0 || height <= 0) return;
             setState(() {
+              dragging = true;
               position = Alignment(
-                (position.x + 2 * details.delta.dx / width)
-                    .clamp(-1.0, 1.0)
-                    .toDouble(),
+                (position.x + 2 * details.delta.dx / width).clamp(-1.0, 1.0).toDouble(),
                 (position.y + 2 * details.delta.dy / height)
                     .clamp(-1.0, 1.0)
                     .toDouble(),

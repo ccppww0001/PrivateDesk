@@ -425,7 +425,13 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
     final colors = theme.colorScheme;
     final local = _local;
     final screen = _screen;
-    final modes = WirelessDisplayMode.parse(screen['modes']);
+    final viewport = MediaQuery.sizeOf(context);
+    final wide = viewport.width >= 720 && viewport.width > viewport.height;
+    // 新建的临时模式可能先于预设列表返回。仅修改缩放时必须保留实际分辨率。
+    final modes = WirelessDisplayMode.parse([
+      [screen['width'], screen['height'], screen['hz']],
+      if (screen['modes'] is List) ...screen['modes'] as List,
+    ]);
     final scales = wirelessDisplayScales(screen['scales']);
     final selectedMode = modes.where((mode) => mode.value == _modeValue).firstOrNull ??
         modes.firstOrNull;
@@ -497,7 +503,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
                             : 'Keyboard and mouse control is required.'))
                     : null;
 
-    final settings = Column(
+    final summary = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -530,6 +536,13 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
                   onPressed: _busy ? null : () => _select(index, dismiss: true),
                   child: Text(_chinese ? '切到副屏' : 'Show display')),
           ]),
+      ],
+    );
+    final settings = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!wide) summary,
         if (!_busy && !active && !custom && screen['custom'] == null)
           Padding(
               padding: const EdgeInsets.only(top: 12),
@@ -592,7 +605,7 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             child: SizedBox(
-                width: 438,
+                width: wide ? 788 : 438,
                 child: LayoutBuilder(builder: (context, bounds) {
                   final compact = bounds.maxHeight < 270 ||
                       bounds.maxWidth < 300 ||
@@ -631,19 +644,38 @@ class _WirelessDisplayDialogState extends State<WirelessDisplayDialog> {
                           if (!compact) header,
                           Flexible(
                             key: const ValueKey('display-settings'),
-                            child: SingleChildScrollView(
-                              keyboardDismissBehavior:
-                                  ScrollViewKeyboardDismissBehavior.onDrag,
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    if (compact) header,
-                                    Padding(
-                                        key: const ValueKey('parameters'),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (wide) ...[
+                                  Flexible(
+                                      flex: 4,
+                                      child: SingleChildScrollView(
+                                        primary: false,
                                         padding: const EdgeInsets.only(top: 8),
-                                        child: settings),
-                                    if (compact) footer,
-                                  ]),
+                                        child: summary,
+                                      )),
+                                  const SizedBox(width: 24),
+                                ],
+                                Expanded(
+                                    flex: 6,
+                                    child: SingleChildScrollView(
+                                      primary: false,
+                                      keyboardDismissBehavior:
+                                          ScrollViewKeyboardDismissBehavior.onDrag,
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            if (compact) header,
+                                            Padding(
+                                                key: const ValueKey('parameters'),
+                                                padding: const EdgeInsets.only(top: 8),
+                                                child: settings),
+                                            if (compact) footer,
+                                          ]),
+                                    )),
+                              ],
                             ),
                           ),
                           if (!compact) footer,

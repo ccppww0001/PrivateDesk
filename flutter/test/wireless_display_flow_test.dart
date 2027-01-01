@@ -246,7 +246,12 @@ void main() {
       });
       await tester.pump(const Duration(milliseconds: 200));
       expect(selected.last, 2);
+      if (size.width > size.height) {
+        expect(find.text('Windows scaling').hitTestable(), findsOneWidget);
+      }
       await click('Custom display mode');
+      await tester.pumpAndSettle();
+      expect(find.text('2222 × 1334 · 100 Hz'), findsNWidgets(2));
       await click('Resolution and refresh rate');
       await tester.pumpAndSettle();
       expect(find.text('Close display').hitTestable(), findsOneWidget);
